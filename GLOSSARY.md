@@ -4,13 +4,17 @@
 | --- | --- |
 | Device | An inventory record identified by its canonical IP. Interface addresses are Device IP records. |
 | Port | A physical or logical interface identified by device IP and the server's port name. Port names may contain slashes. |
+| PortRef | Immutable combination of an unscoped device address and the original port name. Names are case-sensitive and unescaped. |
+| Node search result | Empty array, collections for a MAC, or IP and NetBIOS matches for an address or name. |
 | Node | A learned endpoint MAC and its sightings, not another name for a managed device. |
 | Sighting | A node observed on a device port at recorded times; active and historical sightings differ. |
 | VLAN | A numeric broadcast-domain identifier. VLAN membership, native PVID and textual port VLAN labels remain separate. |
 | Tenant | A selected inventory database. Authentication and token issuance use the default authentication database. |
 | Report | A server-enabled tabular query, identified by category and tag. Custom report columns belong to the installation. |
 | Job | A queue record for backend work. Submission and completion are different events. |
-| Skiplist | Backend deferral records for devices/actions. Queue deletion can remove these alongside jobs. |
+| Skiplist | Backend deferral records keyed by backend and device. An action matches membership in the record’s action set. Deletion removes the whole record. |
+| Job selection | Listing supports a limit. Deletion has no limit and can also remove skiplist records. |
+| Unconfirmed write | A dispatched change whose outcome cannot be established from the response. Reconcile state before retrying. |
 | Import | A node/MAC or ARP/neighbor batch submitted to a worker route. HTTP success does not prove processing. |
 | Token | An API credential issued or renewed by the authentication database. Permanent status is a server grant. |
 | Token ACL | A source-address Host Group ACL on a token, not a route permission list. |

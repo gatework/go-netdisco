@@ -38,7 +38,7 @@ type TokenRequest struct {
 
 // List returns users in the selected tenant, requiring api_admin.
 func (u *Users) List(ctx context.Context) ([]User, error) {
-	return get[[]User](ctx, u.client, apiPath("users"), nil)
+	return get[[]User](ctx, u.owner(), apiPath("users"), nil)
 }
 
 // IssueToken returns the actual grant, which may differ from Permanent requested.
@@ -46,14 +46,14 @@ func (u *Users) IssueToken(ctx context.Context, request TokenRequest) (Token, er
 	if strings.TrimSpace(request.Username) == "" {
 		return Token{}, errors.New("netdisco: username is required")
 	}
-	token, err := send[Token](ctx, u.client, http.MethodPost, apiPath("user"), nil, request)
+	grant, err := send[tokenGrant](ctx, u.owner(), http.MethodPost, apiPath("user"), nil, request)
 	if err != nil {
 		return Token{}, err
 	}
-	if token.APIKey == "" {
-		return Token{}, errors.New("netdisco: token response contains no api key")
+	if err := validateAPIKey(grant.APIKey); err != nil {
+		return Token{}, unconfirmed(err)
 	}
-	return token, nil
+	return grant.Token, nil
 }
 
 // RevokeToken explicitly revokes a user's token in the default authentication
@@ -67,15 +67,26 @@ func (u *Users) RevokeToken(ctx context.Context, username string) error {
 		Revoke   bool   `json:"revoke"`
 	}{Username: username, Revoke: true}
 	result, err := send[struct {
-		Revoked bool `json:"revoked"`
+		Error   *rejection `json:"error"`
+		Revoked *bool      `json:"revoked"`
 	}](
-		ctx, u.client, http.MethodPost, apiPath("user"), nil, request,
+		ctx, u.owner(), http.MethodPost, apiPath("user"), nil, request,
 	)
 	if err != nil {
 		return err
 	}
-	if !result.Revoked {
+	if result.Revoked == nil {
+		return unconfirmed(errors.New("netdisco: missing revocation acknowledgement"))
+	}
+	if !*result.Revoked {
 		return errors.New("netdisco: token revocation was not confirmed")
 	}
 	return nil
+}
+
+func (u *Users) owner() *Client {
+	if u == nil {
+		return nil
+	}
+	return u.client
 }

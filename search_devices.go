@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -63,17 +65,19 @@ const (
 	DeviceFieldAuthTag      DeviceField = "device_auth_tag"
 )
 
-var deviceTableFields = []DeviceField{
-	DeviceFieldIP, DeviceFieldCreation, DeviceFieldDNS, DeviceFieldDescription,
-	DeviceFieldUptime, DeviceFieldContact, DeviceFieldName, DeviceFieldLocation,
-	DeviceFieldLayers, DeviceFieldNumPorts, DeviceFieldMAC, DeviceFieldSerial,
-	DeviceFieldChassisID, DeviceFieldModel, DeviceFieldPS1Type, DeviceFieldPS2Type,
-	DeviceFieldPS1Status, DeviceFieldPS2Status, DeviceFieldFan, DeviceFieldSlots,
-	DeviceFieldVendor, DeviceFieldOS, DeviceFieldOSVersion, DeviceFieldLog,
-	DeviceFieldSNMPVersion, DeviceFieldSNMPClass, DeviceFieldSNMPEngineID,
-	DeviceFieldVTPDomain, DeviceFieldVTPMode, DeviceFieldLastDiscover,
-	DeviceFieldLastMACSuck, DeviceFieldLastARPNip, DeviceFieldIsPseudo,
-	DeviceFieldPAEIsEnabled, DeviceFieldCustomFields, DeviceFieldTags,
+func deviceTableFields() []DeviceField {
+	return []DeviceField{
+		DeviceFieldIP, DeviceFieldCreation, DeviceFieldDNS, DeviceFieldDescription,
+		DeviceFieldUptime, DeviceFieldContact, DeviceFieldName, DeviceFieldLocation,
+		DeviceFieldLayers, DeviceFieldNumPorts, DeviceFieldMAC, DeviceFieldSerial,
+		DeviceFieldChassisID, DeviceFieldModel, DeviceFieldPS1Type, DeviceFieldPS2Type,
+		DeviceFieldPS1Status, DeviceFieldPS2Status, DeviceFieldFan, DeviceFieldSlots,
+		DeviceFieldVendor, DeviceFieldOS, DeviceFieldOSVersion, DeviceFieldLog,
+		DeviceFieldSNMPVersion, DeviceFieldSNMPClass, DeviceFieldSNMPEngineID,
+		DeviceFieldVTPDomain, DeviceFieldVTPMode, DeviceFieldLastDiscover,
+		DeviceFieldLastMACSuck, DeviceFieldLastARPNip, DeviceFieldIsPseudo,
+		DeviceFieldPAEIsEnabled, DeviceFieldCustomFields, DeviceFieldTags,
+	}
 }
 
 // DeviceSearchOptions chooses fuzzy search, field filters, projection and paging.
@@ -117,26 +121,28 @@ type DeviceSearchResult struct {
 	SinceLastARPNip   *float64 `json:"since_last_arpnip"`
 }
 
+// String returns the server spelling of the value.
+func (f DeviceField) String() string { return string(f) }
+
+// Valid reports whether the field is selectable in device search.
+func (f DeviceField) Valid() bool {
+	return f == DeviceFieldAll || f == DeviceFieldAuthTag || slices.Contains(deviceTableFields(), f)
+}
+
 func deviceProjection(fields []DeviceField) (string, error) {
 	if len(fields) == 0 {
 		return "", nil
 	}
-	allowed := make(map[DeviceField]bool, len(deviceTableFields)+2)
-	for _, field := range deviceTableFields {
-		allowed[field] = true
-	}
-	allowed[DeviceFieldAuthTag], allowed[DeviceFieldAll] = true, true
-	all := false
 	for _, field := range fields {
-		if !allowed[field] {
+		if !field.Valid() {
 			return "", fmt.Errorf("netdisco: unsupported device field %q", field)
 		}
-		all = all || field == DeviceFieldAll
 	}
-	if len(fields) == 1 && all {
+	if len(fields) == 1 && fields[0] == DeviceFieldAll {
 		return "all", nil
 	}
-	selected := []string{"ip"}
+	selected := make([]string, 1, len(fields)+1)
+	selected[0] = "ip"
 	seen := map[DeviceField]bool{DeviceFieldIP: true}
 	add := func(field DeviceField) {
 		if !seen[field] {
@@ -146,7 +152,7 @@ func deviceProjection(fields []DeviceField) (string, error) {
 	}
 	for _, field := range fields {
 		if field == DeviceFieldAll {
-			for _, tableField := range deviceTableFields {
+			for _, tableField := range deviceTableFields() {
 				add(tableField)
 			}
 		} else {
@@ -202,7 +208,7 @@ func (s *Devices) Search(ctx context.Context, opts DeviceSearchOptions) ([]Devic
 	if err != nil {
 		return nil, err
 	}
-	return get[[]DeviceSearchResult](ctx, s.client, apiPath("search", "device"), query)
+	return get[[]DeviceSearchResult](ctx, s.owner(), apiPath("search", "device"), query)
 }
 
 // All lazily visits device search pages, defaulting to 100 records per request.
@@ -234,7 +240,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 				return
 			}
 			query.Set("offset", strconv.Itoa(current.Offset))
-			rows, err := get[[]DeviceSearchResult](ctx, s.client, apiPath("search", "device"), query)
+			rows, err := get[[]DeviceSearchResult](ctx, s.owner(), apiPath("search", "device"), query)
 			if err != nil {
 				yield(DeviceSearchResult{}, err)
 				return
@@ -251,7 +257,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 			if len(rows) < current.Limit {
 				return
 			}
-			if current.Offset > int(^uint(0)>>1)-len(rows) {
+			if current.Offset > math.MaxInt-len(rows) {
 				yield(DeviceSearchResult{}, errors.New("netdisco: device pagination offset overflow"))
 				return
 			}

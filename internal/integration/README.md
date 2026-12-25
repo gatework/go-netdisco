@@ -14,8 +14,15 @@ backend worker or scheduler runs. The project bridge disables IP masquerading.
 All accounts, passwords, tokens, cookie keys, MAC addresses, device names, and
 addresses in this directory are synthetic test fixtures. They are suitable only
 for these disposable localhost databases. A second database exercises tenant
-isolation. Imports and job submissions are checked as queued database rows;
-the suite does not claim worker execution or device discovery.
+isolation. The default database verifies one queued row for each import
+action. The lab database starts with one discover job because the stock
+tenant forward can lose raw POST and PUT bodies. No test requires enabling
+tenant body writes against this deployment.
+
+Unique backend names identify skiplist records on two devices in both
+databases. The suite observes them through `Queue.Backends` before and
+after action, device, status and full deletion. The count returned by a
+delete covers jobs alone. No worker execution or real discovery is tested.
 
 The suite records successful calls through public Go methods and checks all
 79 operations against `testdata/upstream/operations-2.117002.json`. It also

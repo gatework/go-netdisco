@@ -2,7 +2,12 @@ package netdisco_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"time"
 
@@ -20,7 +25,7 @@ func ExampleNew() {
 	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	device, err := client.Devices.Get(ctx, "192.0.2.10")
+	device, err := client.Devices.Get(ctx, netip.MustParseAddr("192.0.2.10"))
 	if err != nil {
 		panic(err)
 	}
@@ -48,7 +53,15 @@ func ExampleDevices_All() {
 }
 
 func ExampleReports_Run() {
-	client, err := netdisco.New("https://netdisco.example.net", netdisco.WithAPIKey("your-api-key"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/report/my-reports/site-count" || r.URL.Query().Get("site") != "north" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"site":"north","count":"17"}]`)
+	}))
+	defer server.Close()
+	client, err := netdisco.New(server.URL)
 	if err != nil {
 		panic(err)
 	}
@@ -64,5 +77,32 @@ func ExampleReports_Run() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(rows)
+	fmt.Println(rows[0].Site, rows[0].Count)
+	// Output: north 17
+}
+
+func ExampleNewPortRef() {
+	ip := netip.MustParseAddr("2001:db8::10")
+	ref, err := netdisco.NewPortRef(ip, "Gi1/0/24")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(ref.Device(), ref.Name())
+	// Output: 2001:db8::10 Gi1/0/24
+}
+
+func ExampleNodeSearchResult() {
+	var result netdisco.NodeSearchResult
+	data := []byte(`{"macs":[{"ip":"192.0.2.12","mac":"02:00:00:00:00:01"}]}`)
+	if err := json.Unmarshal(data, &result); err != nil {
+		panic(err)
+	}
+	if rows, ok := result.ByAddress(); ok {
+		for _, match := range rows.MACs {
+			if ip, ok := match.IP(); ok {
+				fmt.Println(ip.IP, ip.MAC)
+			}
+		}
+	}
+	// Output: 192.0.2.12 02:00:00:00:00:01
 }

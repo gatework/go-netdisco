@@ -3,8 +3,9 @@ package netdisco
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
+	"strings"
+	"unicode"
 )
 
 // Auth manages credentials and cookie-backed sessions.
@@ -25,129 +26,62 @@ type Token struct {
 	TokenACL  string `json:"token_acl,omitzero"`
 }
 
-type loginFlight struct {
-	done       chan struct{}
-	cancel     context.CancelFunc
-	waiters    int
-	abandoned  bool
-	token      Token
-	generation uint64
-	err        error
-}
-
-func (c *Client) authentication() (Token, uint64) {
-	c.authMu.Lock()
-	defer c.authMu.Unlock()
-	return c.token, c.generation
+func validateAPIKey(key string) error {
+	if strings.TrimSpace(key) == "" || strings.IndexFunc(key, unicode.IsControl) >= 0 {
+		return errors.New("netdisco: nonempty api key without control characters required")
+	}
+	return nil
 }
 
 // Login renews the configured credentials' token. Concurrent logins share an
-// exchange. Failure never marks authentication successful.
+// exchange. Failure never returns or publishes a partially decoded token.
 func (a *Auth) Login(ctx context.Context) (Token, error) {
+	if a == nil || a.client == nil {
+		return Token{}, errNoClient
+	}
 	if ctx == nil {
 		return Token{}, errors.New("netdisco: nil context")
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
-	_, generation := a.client.authentication()
-	token, _, err := a.client.login(ctx, generation, true)
-	return token, err
+	session, err := a.client.login(ctx, a.client.authentication(), true)
+	if err != nil {
+		return Token{}, err
+	}
+	return session.token, nil
 }
 
-func (c *Client) login(ctx context.Context, observed uint64, force bool) (Token, uint64, error) {
-	if c.username == "" {
-		return Token{}, 0, errors.New("netdisco: login requires credentials")
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return Token{}, 0, fmt.Errorf("netdisco: login canceled: %w", err)
-		}
-		c.authMu.Lock()
-		if c.token.APIKey != "" && (!force || c.generation != observed) {
-			token, generation := c.token, c.generation
-			c.authMu.Unlock()
-			return token, generation, nil
-		}
-		flight := c.loginFlight
-		if flight != nil && flight.abandoned {
-			c.authMu.Unlock()
-			select {
-			case <-ctx.Done():
-				return Token{}, 0, fmt.Errorf("netdisco: wait for login: %w", ctx.Err())
-			case <-flight.done:
-				continue
-			}
-		}
-		if flight == nil {
-			shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
-			flight = &loginFlight{done: make(chan struct{}), cancel: cancel}
-			c.loginFlight = flight
-			go c.exchangeLogin(shared, flight, c.generation)
-		}
-		flight.waiters++
-		c.authMu.Unlock()
-		select {
-		case <-ctx.Done():
-		case <-flight.done:
-		}
-		c.authMu.Lock()
-		flight.waiters--
-		if flight.waiters == 0 && c.loginFlight == flight {
-			flight.abandoned = true
-			flight.cancel()
-		}
-		c.authMu.Unlock()
-		if err := ctx.Err(); err != nil {
-			return Token{}, 0, fmt.Errorf("netdisco: wait for login: %w", err)
-		}
-		return flight.token, flight.generation, flight.err
-	}
-}
-
-// One exchange is owned by its live waiters, rather than the first caller.
-func (c *Client) exchangeLogin(ctx context.Context, flight *loginFlight, generation uint64) {
-	defer flight.cancel()
-	body, err := encodeBody(c.loginOptions)
-	var token Token
-	if err == nil {
-		err = c.request(ctx, requestSpec{method: http.MethodPost, path: "/login", body: body, isBasic: true}, &token)
-	}
-	if err == nil && token.APIKey == "" {
-		err = errors.New("netdisco: login response contains no api key")
-	}
-	c.authMu.Lock()
-	if err == nil && !flight.abandoned && c.generation == generation {
-		c.token = token
-		c.generation++
-	}
-	flight.token, flight.generation, flight.err = token, c.generation, err
-	c.loginFlight = nil
-	close(flight.done)
-	c.authMu.Unlock()
-}
-
-// Logout calls the cookie-backed endpoint and clears the local token. On
-// Netdisco 2.117002 this endpoint does not authenticate a token header, so
-// success does not prove remote revocation. Use Users.RevokeToken with admin
-// authorization for that guarantee. Credentials remain configured: the next
-// data operation may log in again. Serialize Logout with other operations when
-// an ordered session shutdown is required.
+// Logout ends the local session on a valid acknowledgement. Netdisco
+// 2.117002 may leave the remote token valid. Use Users.RevokeToken for
+// administrative revocation. Credentials remain configured for lazy login.
+// Serialize Logout with data calls when ordered shutdown is required.
 func (a *Auth) Logout(ctx context.Context) error {
+	if a == nil || a.client == nil {
+		return errNoClient
+	}
 	if ctx == nil {
 		return errors.New("netdisco: nil context")
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
+	c := a.client
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	token, generation := a.client.authentication()
-	var result struct{}
-	if err := a.client.request(ctx, requestSpec{method: http.MethodGet, path: "/logout", token: token.APIKey}, &result); err != nil {
+	next, err := c.newSession()
+	if err != nil {
 		return err
 	}
-	a.client.authMu.Lock()
-	if a.client.generation == generation {
-		a.client.token = Token{}
-		a.client.generation++
+	current := c.authentication()
+	// Send the current cookies without letting a failed logout overwrite them.
+	outgoing := *current
+	outgoing.http.Jar = readOnlyJar{current.http.Jar}
+	spec := requestSpec{method: http.MethodGet, path: "/logout"}
+	var ack emptyAck
+	if _, err := c.request(ctx, &outgoing, spec, &ack); err != nil {
+		return err
 	}
-	a.client.authMu.Unlock()
+	c.auth.mu.Lock()
+	if c.auth.current == current {
+		c.auth.current = next
+	}
+	c.auth.mu.Unlock()
 	return nil
 }

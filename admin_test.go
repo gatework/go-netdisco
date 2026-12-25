@@ -74,7 +74,7 @@ func TestQueueContract(t *testing.T) {
 	if err := c.Queue.Submit(t.Context(), []netdisco.JobSpec{{Action: "plugin/custom", Extra: `{"key":"value"}`}}); err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := c.Queue.Delete(t.Context(), netdisco.JobFilter{Action: "plugin/custom"})
+	deleted, err := c.Queue.Delete(t.Context(), netdisco.JobDeleteOptions{Action: "plugin/custom"})
 	if err != nil || deleted != 2 {
 		t.Fatalf("deleted = %d, %v", deleted, err)
 	}
@@ -97,10 +97,10 @@ func TestAdminValidationAndAcknowledgments(t *testing.T) {
 	if _, err := c.Queue.Jobs(t.Context(), netdisco.JobFilter{Limit: new(0)}); err == nil {
 		t.Error("accepted zero limit")
 	}
-	if _, err := c.Queue.Delete(t.Context(), netdisco.JobFilter{Limit: new(1)}); err == nil {
-		t.Error("accepted deletion limit")
+	if _, err := c.Queue.Delete(t.Context(), netdisco.JobDeleteOptions{}); err == nil {
+		t.Error("accepted empty delete")
 	}
-	for _, filter := range []netdisco.JobFilter{{Port: "0"}, {Username: "0"}, {Backend: "0"}} {
+	for _, filter := range []netdisco.JobDeleteOptions{{Port: "0"}, {Username: "0"}, {Backend: "0"}} {
 		if _, err := c.Queue.Delete(t.Context(), filter); err == nil {
 			t.Error("accepted a filter the server silently drops")
 		}

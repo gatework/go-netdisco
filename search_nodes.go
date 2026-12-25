@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"net/url"
 )
@@ -32,22 +34,50 @@ const (
 	NodeSearchByAddress NodeSearchKind = "address"
 )
 
-// NodeSearchResult is either an empty-array result, MAC-mode data, or
-// IP/name-mode data. Exactly one mode is selected after successful decoding.
+// String returns the name of the result shape.
+func (k NodeSearchKind) String() string { return string(k) }
+
+// Valid reports whether the kind describes a node search result.
+func (k NodeSearchKind) Valid() bool {
+	return k == NodeSearchEmpty || k == NodeSearchByAddress || k == NodeSearchByMAC
+}
+
+// NodeSearchResult is the result of a node search. Its zero value is an
+// empty result. ByMAC and ByAddress return shared, read-only views of the
+// selected result. Copies refer to the same underlying collections.
 type NodeSearchResult struct {
-	Kind      NodeSearchKind     `json:"-"`
-	ByMAC     *NodeMACResult     `json:"-"`
-	ByAddress *NodeAddressResult `json:"-"`
+	byMAC     *NodeMACResult
+	byAddress *NodeAddressResult
+}
+
+// Kind reports the upstream result shape, including an empty top-level array.
+func (r NodeSearchResult) Kind() NodeSearchKind {
+	switch {
+	case r.byMAC != nil:
+		return NodeSearchByMAC
+	case r.byAddress != nil:
+		return NodeSearchByAddress
+	default:
+		return NodeSearchEmpty
+	}
+}
+
+// ByMAC returns the MAC-mode collections and whether that mode was selected.
+func (r NodeSearchResult) ByMAC() (*NodeMACResult, bool) { return r.byMAC, r.byMAC != nil }
+
+// ByAddress returns IP or name matches and whether that mode was selected.
+func (r NodeSearchResult) ByAddress() (*NodeAddressResult, bool) {
+	return r.byAddress, r.byAddress != nil
 }
 
 // NodeMACResult contains the MAC search's independently queried collections.
 // Ports remains nil when device-port search was not requested.
 type NodeMACResult struct {
-	IPs       []NodeIPSearchResult       `json:"ips"`
-	Sightings []NodeSighting             `json:"sightings"`
-	NetBIOS   []NodeNetBIOSSearchResult  `json:"netbios"`
-	Wireless  []NodeWirelessSearchResult `json:"wireless"`
-	Ports     []DevicePort               `json:"ports,omitempty"`
+	IPs       []NodeIPSearchResult       `json:"ips,omitzero"`
+	Sightings []NodeSighting             `json:"sightings,omitzero"`
+	NetBIOS   []NodeNetBIOSSearchResult  `json:"netbios,omitzero"`
+	Wireless  []NodeWirelessSearchResult `json:"wireless,omitzero"`
+	Ports     []DevicePort               `json:"ports,omitzero"`
 }
 
 // NodeSighting adds device identity and formatted timestamps to a Node row.
@@ -90,109 +120,129 @@ type NodeAddressResult struct {
 	MACs []NodeAddressMatch `json:"macs"`
 }
 
-// NodeAddressMatch retains the two possible row schemas as a typed union.
-// Exactly one pointer is populated after successful decoding.
+// NodeAddressMatch is one node_ip or node_nbt row. Its zero value has no
+// selected row and cannot be marshaled. IP and NetBIOS return shared,
+// read-only views of the selected row.
 type NodeAddressMatch struct {
-	IP      *NodeIPSearchResult      `json:"-"`
-	NetBIOS *NodeNetBIOSSearchResult `json:"-"`
+	ip      *NodeIPSearchResult
+	netBIOS *NodeNetBIOSSearchResult
 }
 
-// UnmarshalJSON decodes the IP/name row variant by its table-specific columns.
+// IP returns the node_ip row, when present.
+func (r NodeAddressMatch) IP() (*NodeIPSearchResult, bool) { return r.ip, r.ip != nil }
+
+// NetBIOS returns the node_nbt row, even when its IP or name is null.
+func (r NodeAddressMatch) NetBIOS() (*NodeNetBIOSSearchResult, bool) {
+	return r.netBIOS, r.netBIOS != nil
+}
+
+// A row discriminator needs only presence, including explicit null. Do not
+// allocate copies of names, VRFs or other values just to select a row type.
+type columnPresent bool
+
+func (p *columnPresent) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	*p = true
+	return dec.SkipValue()
+}
+
+// UnmarshalJSON distinguishes rows by column presence. Both tables have an
+// ip column, but only node_nbt has nbname and only node_ip has vrf.
 func (r *NodeAddressMatch) UnmarshalJSON(data []byte) error {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	var columns struct {
+		Name columnPresent `json:"nbname"`
+		VRF  columnPresent `json:"vrf"`
+	}
+	if err := decodeJSON(data, &columns); err != nil {
 		return err
 	}
-	if fields == nil {
-		return errors.New("netdisco: node address match must be an object")
-	}
-	var next NodeAddressMatch
-	if _, ok := fields["nbname"]; ok {
-		next.NetBIOS = new(NodeNetBIOSSearchResult)
-		if err := decodeJSON(data, next.NetBIOS); err != nil {
+	if columns.Name {
+		if columns.VRF {
+			return errors.New("netdisco: ambiguous node address match")
+		}
+		var row NodeNetBIOSSearchResult
+		if err := decodeJSON(data, &row); err != nil {
 			return err
 		}
-	} else {
-		next.IP = new(NodeIPSearchResult)
-		if err := decodeJSON(data, next.IP); err != nil {
-			return err
-		}
+		*r = NodeAddressMatch{netBIOS: &row}
+		return nil
 	}
-	*r = next
+	var row NodeIPSearchResult
+	if err := decodeJSON(data, &row); err != nil {
+		return err
+	}
+	if row.IP == "" {
+		return errors.New("netdisco: node address match lacks ip or nbname")
+	}
+	*r = NodeAddressMatch{ip: &row}
 	return nil
 }
 
 // MarshalJSON restores the selected upstream row shape.
 func (r NodeAddressMatch) MarshalJSON() ([]byte, error) {
-	if (r.IP == nil) == (r.NetBIOS == nil) {
-		return nil, errors.New("netdisco: node address match requires exactly one variant")
+	if r.ip != nil {
+		return json.Marshal(r.ip)
 	}
-	if r.IP != nil {
-		return json.Marshal(r.IP)
+	if r.netBIOS != nil {
+		return json.Marshal(r.netBIOS)
 	}
-	return json.Marshal(r.NetBIOS)
+	return nil, errors.New("netdisco: missing node address match")
+}
+
+// A present collection must be an array. Reject null without retaining a
+// second copy of every row just to distinguish an absent collection.
+type nodeRows[T any] []T
+
+func (rows *nodeRows[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() != '[' {
+		return errors.New("netdisco: expected an array of node search rows")
+	}
+	return jsonv2.UnmarshalDecode(dec, (*[]T)(rows), wireOptions)
 }
 
 // UnmarshalJSON handles both object variants and Netdisco's empty [] result.
 func (r *NodeSearchResult) UnmarshalJSON(data []byte) error {
-	trimmed := bytes.TrimSpace(data)
-	var next NodeSearchResult
-	if len(trimmed) != 0 && trimmed[0] == '[' {
-		var values []json.RawMessage
-		if err := json.Unmarshal(trimmed, &values); err != nil {
-			return err
-		}
-		if len(values) != 0 {
+	data = bytes.TrimSpace(data)
+	if len(data) >= 2 && data[0] == '[' && data[len(data)-1] == ']' {
+		if len(bytes.Trim(data[1:len(data)-1], " \n\r\t")) != 0 {
 			return errors.New("netdisco: node search returned a nonempty top-level array")
 		}
-		next.Kind = NodeSearchEmpty
-	} else {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(trimmed, &fields); err != nil {
-			return err
-		}
-		_, hasMACs := fields["macs"]
-		hasMACData := false
-		for _, key := range []string{"ips", "sightings", "netbios", "wireless", "ports"} {
-			_, present := fields[key]
-			hasMACData = hasMACData || present
-		}
-		if hasMACs == hasMACData {
-			return errors.New("netdisco: node search has an ambiguous or unknown response shape")
-		}
-		if hasMACs {
-			next.Kind, next.ByAddress = NodeSearchByAddress, new(NodeAddressResult)
-			if err := decodeJSON(trimmed, next.ByAddress); err != nil {
-				return err
-			}
-		} else {
-			next.Kind, next.ByMAC = NodeSearchByMAC, new(NodeMACResult)
-			if err := decodeJSON(trimmed, next.ByMAC); err != nil {
-				return err
-			}
-		}
+		*r = NodeSearchResult{}
+		return nil
 	}
-	*r = next
+	var rows struct {
+		MACs      nodeRows[NodeAddressMatch]         `json:"macs"`
+		IPs       nodeRows[NodeIPSearchResult]       `json:"ips"`
+		Sightings nodeRows[NodeSighting]             `json:"sightings"`
+		NetBIOS   nodeRows[NodeNetBIOSSearchResult]  `json:"netbios"`
+		Wireless  nodeRows[NodeWirelessSearchResult] `json:"wireless"`
+		Ports     nodeRows[DevicePort]               `json:"ports"`
+	}
+	if err := decodeJSON(data, &rows); err != nil {
+		return err
+	}
+	hasMACData := rows.IPs != nil || rows.Sightings != nil || rows.NetBIOS != nil || rows.Wireless != nil || rows.Ports != nil
+	if (rows.MACs != nil) == hasMACData {
+		return errors.New("netdisco: node search has an ambiguous or unknown response shape")
+	}
+	if rows.MACs != nil {
+		*r = NodeSearchResult{byAddress: &NodeAddressResult{MACs: rows.MACs}}
+	} else {
+		*r = NodeSearchResult{byMAC: &NodeMACResult{
+			IPs: rows.IPs, Sightings: rows.Sightings, NetBIOS: rows.NetBIOS, Wireless: rows.Wireless, Ports: rows.Ports,
+		}}
+	}
 	return nil
 }
 
 // MarshalJSON restores the selected upstream response shape.
 func (r NodeSearchResult) MarshalJSON() ([]byte, error) {
-	switch r.Kind {
-	case NodeSearchEmpty:
-		if r.ByMAC == nil && r.ByAddress == nil {
-			return []byte("[]"), nil
-		}
-	case NodeSearchByMAC:
-		if r.ByMAC != nil && r.ByAddress == nil {
-			return json.Marshal(r.ByMAC)
-		}
-	case NodeSearchByAddress:
-		if r.ByAddress != nil && r.ByMAC == nil {
-			return json.Marshal(r.ByAddress)
-		}
+	if r.byMAC != nil {
+		return json.Marshal(r.byMAC)
 	}
-	return nil, errors.New("netdisco: inconsistent node search result")
+	if r.byAddress != nil {
+		return json.Marshal(r.byAddress)
+	}
+	return []byte("[]"), nil
 }
 
 // Search returns one of the typed node search variants. This endpoint is not paged.
@@ -208,5 +258,5 @@ func (s *Nodes) Search(ctx context.Context, opts NodeSearchOptions) (NodeSearchR
 	setBool(query, "archived", opts.Archived)
 	setString(query, "daterange", opts.DateRange)
 	setBool(query, "age_invert", opts.AgeInvert)
-	return get[NodeSearchResult](ctx, s.client, apiPath("search", "node"), query)
+	return get[NodeSearchResult](ctx, s.owner(), apiPath("search", "node"), query)
 }

@@ -1,33 +1,31 @@
 # Client architecture
 
-The redesign targets the complete default Netdisco 2.117002 contract, with a single public package and business modules. It does not add a CLI or preserve the old HTTP-oriented interface.
+The public surface is one Go 1.27 package. `New` builds one `Client` per identity and tenant. The [operation matrix](operations.md) maps the pinned Netdisco 2.117002 contract to the eight service handles and `Client.Statistics`. The client owns transport policy and authentication. Callers own workflow decisions, including reconciliation, scheduling and device policy.
 
-## Request module
+## Resource identity and results
 
-`New` creates one identity/tenant owner. The public interface exposes business methods and construction options; transport, request bodies, cookies and token generations stay private. Removing this module would spread encoding, context limits, response closure, authentication recovery and wire normalization across every caller: it passes the deletion test.
+`netip.Addr` identifies an unscoped device address. A validated `PortRef` pairs that address with the original interface name. It is comparable and safe to use as a map key. The path encoder handles slashes, Unicode and dot-only names. Object helpers check identities on singular inventory rows. A neighbor or aggregate master can have a different identity from the requested port. An empty relation does not establish parent existence.
 
-The implementation concentrates URL segment escaping, deployment prefixes, authentication headers, deadlines, body ownership, bounded response decoding and HTTP errors in `client.go`, `auth.go`, `codec.go` and `errors.go`. Only rejected 401 requests may be reconstructed. The one credential refresh and the bounded tenant session workaround are separate operations, both within the original context deadline. Ambiguous writes are not retried.
+Open search terms, report parameters and plugin actions remain strings. Input objects and response models serve different purposes. In particular the client preserves IP, MAC, textual VLAN, speed and timezone-unspecified timestamp fields in responses. Nullable columns keep their pointers. `models_device.go`, `models_port.go`, `models_node.go` and `models_topology.go` group related wire records. Topology preserves links to absent nodes, mixed presentation scalars and opaque HTML.
 
-The `http.RoundTripper` seam is real: the production HTTP adapter, contract-test adapter and recording integration adapter all exercise the same business interface. There is no parallel mock-client hierarchy or exported generic request escape hatch.
+`NodeSearchResult` privately selects MAC collections, address matches or the empty result. A `NodeAddressMatch` privately selects an IP or NetBIOS row. Callers can inspect the kind or use two-value accessors. They receive shared views and must synchronize any modifications. Decoders validate into temporary values before publication. Typed array decoders distinguish omitted collections from empty arrays and reject explicit null collections in the search envelope. Column-presence checks avoid copying arbitrary raw fields for each address row.
 
-## Business modules
+## Request and session ownership
 
-`Devices`, `Ports`, `Nodes`, `VLANs`, `Reports`, `Queue` and `Users` are lightweight handles owned by the client. Their interfaces use domain terms, concrete results and operation-specific options. Shared private generic functions absorb request/decode boilerplate. Small device/port helpers additionally own composite resource identity validation.
+- `client.go` handles configuration, URL construction, timeouts and transport ownership. `http.RoundTripper` is the injection point for TLS configuration, delegated authentication, contract tests and integration recording.
+- `request.go` checks local preconditions, snapshots the encoded body and applies one operation deadline. Every permitted attempt gets a fresh HTTP request and reader. Authentication recovery uses the status of the actual response. The whole call can bootstrap the tenant session once and refresh credentials once. See [upstream contracts](upstream-contract.md) for the exact boundaries.
+- `auth.go` exposes login and logout. `session.go` owns a private token and cookie jar per generation. A candidate session is published under a mutex only after a complete, valid exchange for the current generation. No network I/O holds that mutex. Logout reads current cookies through a read-only view and replaces the observed session only after the expected acknowledgement.
+- Concurrent credential callers share one time-bounded exchange. The shared context retains caller values. Each waiter respects its own cancellation and deadline. When the last waiter leaves, the request is canceled. Its late result cannot update current credentials or cookies, and a new exchange waits for it to finish.
+- `codec.go` bounds successful response reads and normalizes typed scalars and JSONB. `errors.go` keeps sensitive query values, raw transport text and server messages out of ordinary error strings while retaining causes. `ErrWriteUnconfirmed` describes the requested mutation. A failed implicit login cannot confer that marker on a pending data write.
 
-The named reports share one private route registry. `Reports.Run[T]` is the extension seam for installation-defined columns and parameters; `Reports.List` reads actual Swagger discovery. Separate models retain real row shapes, rather than forcing every report into a Device or `map[string]any`.
+## Business boundaries
 
-`Devices.All` provides leverage over page handling without introducing a universal pagination interface. Other searches, reports and queue listings have different contracts. The iterator owns a query snapshot captured at creation. Each traversal has independent pagination state. The iterator is synchronous and lazy; it creates no goroutines, buffers or hidden prefetch lifecycle.
+`Devices.All` captures the caller's filters when created. Each traversal has its own pagination state. It fetches lazily and synchronously, stopping on a consumer break, cancellation, a short page, an error or offset overflow. A per-call timeout limits each page. Use a parent context for an overall scan deadline. Inventory can change between offsets.
 
-## Data fidelity
+`queue_delete.go` separates bounded listing from filter-based removal, explicit acknowledgement of wider skiplist effects and deliberate full removal. `devices_import.go` checks the batch and mandatory fields without imposing address or VLAN policy. Tenant body writes are blocked before authentication unless the installation has been explicitly opted in.
 
-Wire compatibility belongs beside decoding, giving it locality. The implementation converts only known logical scalars: integer-valued counts, numeric power/age values, 0/1 booleans and JSONB encoded as text. Typed pointers preserve nullable columns. IPs, MACs, timestamps, VLAN labels and speeds retain upstream text where normalization would invent semantics.
+`reports.go` owns generic execution, discovery and immutable route IDs. The five `reports_*.go` business files place named calls, options and row shapes together by domain. `Reports.Run[T]` preserves custom schemas and repeated parameters. `Reports.List` filters by deployment prefix and tenant. Neither defines a general-purpose HTTP escape hatch.
 
-Node search's object/array variants form a tagged union. Topology's mixed scalar presentation fields use `json.RawMessage`; node/link membership is not repaired. Custom fields use raw JSON values to preserve integer precision.
+## Verification
 
-## Verification surface
-
-Public methods are the test surface. HTTP contracts prove cancellation, deadline and error causes, body recreation, token refresh concurrency, path/query encoding, sparse rows and response variants. An independently captured Swagger snapshot defines the operation inventory. Real integration calls must reach every default operation through the public interface; seed data and pinned runtime fixtures supply relational shape evidence.
-
-This provides depth through the behavior hidden behind the interface, not additional abstraction layers. There is one production HTTP adapter, standard Go data structures and no external runtime dependency.
-
-Shared credential exchanges retain caller metadata but use an independent bounded context. Each caller owns its wait; the last departing waiter cancels the exchange. An abandoned exchange finishes before a new one starts, and cannot publish a token. Token generation checks prevent stale exchanges from replacing newer authentication state.
+Tests exercise public behavior through synthetic transports, HTTP fixtures and a disposable deployment. `testing/synctest` controls login and deadline interleavings. The independent Swagger snapshot checks the [matrix](operations.md) through its manifest. Integration records successful requests and checks selected business effects in two databases. See the [review](review.md) for measured costs, assumptions and remaining limits.

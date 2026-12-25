@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -154,6 +155,39 @@ func TestClientCancellationAndTimeout(t *testing.T) {
 	cancel()
 	if _, err := c.Statistics(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel = %v", err)
+	}
+}
+
+func TestClientTransportErrorHidesQuery(t *testing.T) {
+	t.Parallel()
+	const marker = "private-filter"
+	cause := errors.New("failed request for " + marker)
+	hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, cause
+	})}
+	client := newClient(t, "https://example.test", netdisco.WithHTTPClient(hc))
+	_, err := client.Devices.Search(t.Context(), netdisco.DeviceSearchOptions{Name: marker})
+	urlErr, ok := errors.AsType[*url.Error](err)
+	if !ok || !strings.Contains(urlErr.URL, marker) || !errors.Is(err, cause) {
+		t.Fatalf("missing transport cause: %v", err)
+	}
+	if strings.Contains(err.Error(), marker) {
+		t.Fatal("transport error exposed the query or underlying message")
+	}
+}
+
+func TestClientHTTPErrorKeepsServerMessageOutOfDefaultText(t *testing.T) {
+	t.Parallel()
+	const marker = "private-filter"
+	hc := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := io.NopCloser(strings.NewReader(`{"error":"private-filter"}`))
+		return &http.Response{StatusCode: http.StatusBadRequest, Body: body}, nil
+	})}
+	client := newClient(t, "https://example.test", netdisco.WithHTTPClient(hc))
+	_, err := client.Devices.Search(t.Context(), netdisco.DeviceSearchOptions{Name: marker})
+	failure, ok := errors.AsType[*netdisco.HTTPError](err)
+	if !ok || failure.Message != marker || strings.Contains(err.Error(), marker) {
+		t.Fatalf("expected message only in structured error, got %v", err)
 	}
 }
 

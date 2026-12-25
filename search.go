@@ -51,7 +51,7 @@ func (s *Ports) Search(ctx context.Context, opts PortSearchOptions) ([]PortSearc
 	setBool(query, "uplink", opts.Uplink)
 	setBool(query, "descr", opts.Description)
 	setBool(query, "ethernet", opts.Ethernet)
-	return get[[]PortSearchResult](ctx, s.client, apiPath("search", "port"), query)
+	return get[[]PortSearchResult](ctx, s.owner(), apiPath("search", "port"), query)
 }
 
 // VLANSearchOptions searches by VLAN ID or name, preserving server wildcard rules.
@@ -79,5 +79,5 @@ func (s *VLANs) Search(ctx context.Context, opts VLANSearchOptions) ([]VLANSearc
 	if opts.Q == "" {
 		return nil, errors.New("netdisco: VLAN search query is required")
 	}
-	return get[[]VLANSearchResult](ctx, s.client, apiPath("search", "vlan"), url.Values{"q": {opts.Q}})
+	return get[[]VLANSearchResult](ctx, s.owner(), apiPath("search", "vlan"), url.Values{"q": {opts.Q}})
 }

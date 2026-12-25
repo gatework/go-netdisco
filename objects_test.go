@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -33,11 +34,11 @@ func TestPortEscapingSSIDCardinalityAndAbsentRelation(t *testing.T) {
 	}))
 	defer server.Close()
 	c := newClient(t, server.URL+"/netdisco")
-	rows, err := c.Ports.SSIDs(t.Context(), "2001:db8::1", port)
+	rows, err := c.Ports.SSIDs(t.Context(), mustPort(t, "2001:db8::1", port))
 	if err != nil || len(rows) != 2 || rows[0].Broadcast == nil || !*rows[0].Broadcast || rows[1].Broadcast == nil || *rows[1].Broadcast {
 		t.Fatalf("SSIDs = %+v, %v", rows, err)
 	}
-	_, err = c.Ports.Power(t.Context(), "2001:db8::1", port)
+	_, err = c.Ports.Power(t.Context(), mustPort(t, "2001:db8::1", port))
 	var httpError *netdisco.HTTPError
 	if !errors.As(err, &httpError) || httpError.StatusCode != http.StatusNotFound {
 		t.Fatalf("missing single relation error = %v", err)
@@ -56,7 +57,7 @@ func TestDeviceNodesIncludesNullableScalarsAndJSONB(t *testing.T) {
 	}))
 	defer server.Close()
 	c := newClient(t, server.URL)
-	rows, err := c.Nodes.OnDevice(t.Context(), "192.0.2.1", netdisco.DeviceNodesOptions{
+	rows, err := c.Nodes.OnDevice(t.Context(), netip.MustParseAddr("192.0.2.1"), netdisco.DeviceNodesOptions{
 		ActiveOnly: new(false), PortContext: new(true),
 		Include: []netdisco.NodeInclude{netdisco.NodeIncludeWireless, netdisco.NodeIncludeIPs, netdisco.NodeIncludeNetBIOS, netdisco.NodeIncludeManufacturer},
 	})
@@ -86,7 +87,7 @@ func TestNeighborMapPreservesOpenGraphAndMixedScalars(t *testing.T) {
 	}))
 	defer server.Close()
 	c := newClient(t, server.URL)
-	got, err := c.Devices.Neighbors(t.Context(), "192.0.2.1", netdisco.NeighborOptions{Scope: netdisco.NeighborCloud, VLAN: new(100)})
+	got, err := c.Devices.Neighbors(t.Context(), netip.MustParseAddr("192.0.2.1"), netdisco.NeighborOptions{Scope: netdisco.NeighborCloud, VLAN: new(100)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,13 +135,13 @@ func TestDeviceImportsAndJobDeletionRequests(t *testing.T) {
 	}))
 	defer server.Close()
 	c := newClient(t, server.URL)
-	if err := c.Devices.ImportNodes(t.Context(), "192.0.2.1", []netdisco.NodeImport{{Port: "Gi1/0/1", VLAN: 0, MAC: "02:00:00:00:00:01"}}); err != nil {
+	if err := c.Devices.ImportNodes(t.Context(), netip.MustParseAddr("192.0.2.1"), []netdisco.NodeImport{{Port: "Gi1/0/1", VLAN: 0, MAC: "02:00:00:00:00:01"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Devices.ImportARPs(t.Context(), "192.0.2.1", []netdisco.ARPImport{{MAC: "02:00:00:00:00:01", IP: "2001:db8::1", DNS: new("")}}); err != nil {
+	if err := c.Devices.ImportARPs(t.Context(), netip.MustParseAddr("192.0.2.1"), []netdisco.ARPImport{{MAC: "02:00:00:00:00:01", IP: "2001:db8::1", DNS: new("")}}); err != nil {
 		t.Fatal(err)
 	}
-	count, err := c.Devices.DeleteJobs(t.Context(), "192.0.2.1", netdisco.DeviceJobsFilter{Port: "Gi1/0/1", Action: "macsuck", Status: "queued", Username: "u+a", UserIP: "2001:db8::1", Backend: "backend one"})
+	count, err := c.Devices.DeleteJobs(t.Context(), netip.MustParseAddr("192.0.2.1"), netdisco.DeviceJobDeleteOptions{AllowBroaderSkiplist: true, Port: "Gi1/0/1", Action: "macsuck", Status: "queued", Username: "u+a", UserIP: "2001:db8::1", Backend: "backend one"})
 	if err != nil || count != 0 {
 		t.Fatalf("deleted = %d, %v", count, err)
 	}
@@ -160,17 +161,112 @@ func TestDeviceJobDeletionRejectsFiltersIgnoredByPerl(t *testing.T) {
 	}))
 	defer server.Close()
 	c := newClient(t, server.URL)
-	for name, filter := range map[string]netdisco.DeviceJobsFilter{
+	for name, filter := range map[string]netdisco.DeviceJobDeleteOptions{
 		"port": {Port: "0"}, "action": {Action: "0"}, "status": {Status: "0"},
 		"username": {Username: "0"}, "userip": {UserIP: "0"}, "backend": {Backend: "0"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := c.Devices.DeleteJobs(t.Context(), "192.0.2.1", filter); err == nil {
+			if _, err := c.Devices.DeleteJobs(t.Context(), netip.MustParseAddr("192.0.2.1"), filter); err == nil {
 				t.Fatal("filter that would widen deletion was accepted")
 			}
 		})
 	}
 	if requests.Load() != 0 {
 		t.Fatalf("sent %d unsafe deletion requests", requests.Load())
+	}
+}
+
+// mustPort keeps fixture construction separate from the operation under test.
+func mustPort(t *testing.T, ip, name string) netdisco.PortRef {
+	t.Helper()
+	ref, err := netdisco.NewPortRef(netip.MustParseAddr(ip), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
+}
+
+func TestObjectReferences(t *testing.T) {
+	t.Parallel()
+	addr := netip.MustParseAddr("2001:db8::1")
+	port := " Gi1/0/1 #% café "
+	ref, err := netdisco.NewPortRef(addr, port)
+	if err != nil || ref.Device() != addr || ref.Name() != port {
+		t.Fatal("port identity changed")
+	}
+	c := transportClient(t, func(*http.Request) (*http.Response, error) {
+		t.Error("invalid identity reached transport")
+		return fixtureResponse(500, "{}"), nil
+	})
+	for _, invalid := range []netip.Addr{{}, netip.MustParseAddr("fe80::1%eth0")} {
+		if _, err := netdisco.NewPortRef(invalid, port); err == nil {
+			t.Error("invalid device in PortRef")
+		}
+		if _, err := c.Devices.Get(t.Context(), invalid); err == nil {
+			t.Error("invalid device")
+		}
+		if _, err := c.Devices.Neighbors(t.Context(), invalid, netdisco.NeighborOptions{}); err == nil {
+			t.Error("invalid topology device")
+		}
+		if _, err := c.Nodes.OnDevice(t.Context(), invalid, netdisco.DeviceNodesOptions{}); err == nil {
+			t.Error("invalid node device")
+		}
+		if _, err := c.Devices.ClearJobs(t.Context(), invalid); err == nil {
+			t.Error("invalid clear device")
+		}
+	}
+	if _, err := netdisco.NewPortRef(addr, " \t"); err == nil {
+		t.Error("empty port")
+	}
+	if _, err := c.Ports.Get(t.Context(), netdisco.PortRef{}); err == nil {
+		t.Error("zero port")
+	}
+}
+
+func TestImportValidation(t *testing.T) {
+	t.Parallel()
+	addr := netip.MustParseAddr("192.0.2.1")
+	var calls atomic.Int32
+	c := transportClient(t, func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		switch req.URL.Path {
+		case "/api/v1/object/device/192.0.2.1/nodes":
+			if string(body) != `[{"port":"p","vlan":0,"mac":"upstream-mac"},{"port":"p2","vlan":-1,"mac":"b"}]` {
+				t.Errorf("nodes %s", body)
+			}
+		case "/api/v1/object/device/192.0.2.1/arps":
+			if string(body) != `[{"mac":"a","ip":"upstream-ip"},{"mac":"b","ip":"other","dns":""}]` {
+				t.Errorf("arps %s", body)
+			}
+		default:
+			t.Error("unknown path")
+		}
+		return fixtureResponse(200, "{}"), nil
+	})
+	for _, rows := range [][]netdisco.NodeImport{nil, {}, {{Port: "p", MAC: "x"}, {Port: "p"}}, {{Port: " ", MAC: "x"}}} {
+		if err := c.Devices.ImportNodes(t.Context(), addr, rows); err == nil || errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+			t.Errorf("invalid nodes error %v", err)
+		}
+	}
+	for _, rows := range [][]netdisco.ARPImport{nil, {}, {{MAC: "y", IP: "ip"}, {MAC: "z"}}, {{MAC: " ", IP: "ip"}}} {
+		if err := c.Devices.ImportARPs(t.Context(), addr, rows); err == nil || errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+			t.Errorf("invalid ARPs error %v", err)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("partial batch sent")
+	}
+	if err := c.Devices.ImportNodes(t.Context(), addr, []netdisco.NodeImport{{Port: "p", MAC: "upstream-mac"}, {Port: "p2", VLAN: -1, MAC: "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Devices.ImportARPs(t.Context(), addr, []netdisco.ARPImport{{MAC: "a", IP: "upstream-ip"}, {MAC: "b", IP: "other", DNS: new("")}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Error("wrong number of imports")
 	}
 }

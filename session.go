@@ -1,0 +1,158 @@
+package netdisco
+
+import (
+	"context"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"sync"
+	"sync/atomic"
+)
+
+// Session identity is the generation. Tokens and HTTP configuration are
+// immutable after publication. In-flight calls can update only their own jar.
+type authSession struct {
+	token Token
+	http  http.Client
+}
+
+type readOnlyJar struct{ http.CookieJar }
+
+func (readOnlyJar) SetCookies(*url.URL, []*http.Cookie) {}
+
+type authState struct {
+	// mu protects current, flight and its waiter state. Network I/O never holds mu.
+	mu      sync.Mutex
+	current *authSession
+	flight  *loginFlight
+}
+
+type loginFlight struct {
+	dispatched atomic.Bool
+	done       chan struct{}
+	cancel     context.CancelFunc
+	waiters    int
+	abandoned  bool
+	session    *authSession
+	err        error
+}
+
+func (c *Client) newSession() (*authSession, error) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, fmt.Errorf("netdisco: create cookie jar: %w", err)
+	}
+	session := &authSession{http: *c.httpClient}
+	session.http.Jar = jar
+	return session, nil
+}
+
+func (c *Client) authentication() *authSession {
+	c.auth.mu.Lock()
+	defer c.auth.mu.Unlock()
+	return c.auth.current
+}
+
+func (c *Client) login(ctx context.Context, observed *authSession, force bool) (*authSession, error) {
+	if c.username == "" {
+		return nil, errors.New("netdisco: login requires credentials")
+	}
+	state := &c.auth
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, fmt.Errorf("netdisco: login canceled: %w", err)
+		}
+		state.mu.Lock()
+		current := state.current
+		if current.token.APIKey != "" && (!force || current != observed) {
+			state.mu.Unlock()
+			return current, nil
+		}
+		flight := state.flight
+		if flight != nil && flight.abandoned {
+			state.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("netdisco: wait for login: %w", ctx.Err())
+			case <-flight.done:
+				continue
+			}
+		}
+		if flight == nil {
+			shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
+			flight = &loginFlight{done: make(chan struct{}), cancel: cancel}
+			state.flight = flight
+			go c.exchangeLogin(shared, flight, current)
+		}
+		flight.waiters++
+		state.mu.Unlock()
+		return state.wait(ctx, flight)
+	}
+}
+
+func (s *authState) wait(ctx context.Context, flight *loginFlight) (*authSession, error) {
+	select {
+	case <-ctx.Done():
+	case <-flight.done:
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	flight.waiters--
+	if flight.waiters == 0 && s.flight == flight {
+		flight.abandoned = true
+		flight.cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		err = fmt.Errorf("netdisco: wait for login: %w", err)
+		if flight.dispatched.Load() {
+			err = unconfirmed(err)
+		}
+		return nil, err
+	}
+	return flight.session, flight.err
+}
+
+func (c *Client) exchangeLogin(ctx context.Context, flight *loginFlight, observed *authSession) {
+	defer flight.cancel()
+	session, err := c.credentialExchange(ctx, flight)
+	c.auth.mu.Lock()
+	defer c.auth.mu.Unlock()
+	if err == nil {
+		switch {
+		case ctx.Err() != nil:
+			err = unconfirmed(ctx.Err())
+		case flight.abandoned || c.auth.current != observed:
+			err = unconfirmed(errors.New("netdisco: login superseded"))
+		default:
+			c.auth.current = session
+			flight.session = session
+		}
+	}
+	flight.err = err
+	c.auth.flight = nil
+	close(flight.done)
+}
+
+func (c *Client) credentialExchange(ctx context.Context, flight *loginFlight) (*authSession, error) {
+	candidate, err := c.newSession()
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(c.loginOptions)
+	if err != nil {
+		return nil, &requestError{operation: "encode login", cause: err}
+	}
+	spec := requestSpec{method: http.MethodPost, path: "/login", body: data, login: flight}
+	var grant tokenGrant
+	if _, err := c.request(ctx, candidate, spec, &grant); err != nil {
+		return nil, err
+	}
+	if err := validateAPIKey(grant.APIKey); err != nil {
+		return nil, unconfirmed(err)
+	}
+	candidate.token = grant.Token
+	return candidate, nil
+}

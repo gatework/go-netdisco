@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -90,6 +91,58 @@ func TestAuthRefreshRebuildsBodyAndPreservesBasicAuth(t *testing.T) {
 	}
 	if first, second := <-bodies, <-bodies; first != second || first == "" {
 		t.Fatalf("body replay differs: %q vs %q", first, second)
+	}
+}
+
+func TestAuthRecoveryRequiresActualHTTPStatus(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, tenant string
+		status       int
+		bootstrap    bool
+	}{
+		{"nested unauthorized", "", http.StatusUnauthorized, false},
+		{"tenant nested unauthorized", "lab", http.StatusUnauthorized, false},
+		{"bootstrap nested not found", "lab", http.StatusNotFound, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var logins, submits, bootstraps atomic.Int32
+			cause := &netdisco.HTTPError{StatusCode: tc.status}
+			hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Body != nil {
+					_ = req.Body.Close()
+				}
+				switch req.URL.Path {
+				case "/login":
+					logins.Add(1)
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"api_key":"fixture"}`))}, nil
+				case "/api/v1/statistics":
+					bootstraps.Add(1)
+				case "/api/v1/queue/jobs", "/t/lab/api/v1/queue/jobs":
+					submits.Add(1)
+					if tc.bootstrap {
+						return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody}, nil
+					}
+				default:
+					t.Errorf("unexpected path %q", req.URL.Path)
+				}
+				return nil, fmt.Errorf("delegated transport: %w", cause)
+			})}
+			c := newClient(t, "https://example.test", netdisco.WithHTTPClient(hc),
+				netdisco.WithCredentials("user", "password"), netdisco.WithTenantBodyWrites(), netdisco.WithTenant(tc.tenant))
+			err := c.Queue.Submit(t.Context(), []netdisco.JobSpec{{Action: "discover", Device: "192.0.2.1"}})
+			if !errors.Is(err, cause) || errors.Is(err, netdisco.ErrWriteUnconfirmed) == tc.bootstrap {
+				t.Fatalf("lost transport error: %v", err)
+			}
+			var wantBootstraps int32
+			if tc.bootstrap {
+				wantBootstraps = 1
+			}
+			if logins.Load() != 1 || submits.Load() != 1 || bootstraps.Load() != wantBootstraps {
+				t.Fatalf("unexpected recovery: login=%d submit=%d bootstrap=%d", logins.Load(), submits.Load(), bootstraps.Load())
+			}
+		})
 	}
 }
 
@@ -265,7 +318,7 @@ func TestTenantSessionBootstrap(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			c := newClient(t, server.URL+"/mounted", netdisco.WithTenant("isolated"), netdisco.WithAPIKey("static-key"))
+			c := newClient(t, server.URL+"/mounted", netdisco.WithTenantBodyWrites(), netdisco.WithTenant("isolated"), netdisco.WithAPIKey("static-key"))
 			batch := []netdisco.JobSpec{{Action: "discover", Device: "192.0.2.1"}}
 			err := c.Queue.Submit(t.Context(), batch)
 			if bootstrapStatus == 200 || bootstrapStatus == 404 {

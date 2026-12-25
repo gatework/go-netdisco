@@ -12,7 +12,10 @@ cleanup() {
     if [ "$result" -ne 0 ]; then
         compose logs --tail 80 initialize web postgres >&2 || true
     fi
-    compose down --volumes --remove-orphans >/dev/null || true
+    if ! compose down --volumes --remove-orphans >/dev/null; then
+        echo "Could not remove integration resources for $project" >&2
+        if [ "$result" -eq 0 ]; then result=1; fi
+    fi
     exit "$result"
 }
 trap cleanup EXIT

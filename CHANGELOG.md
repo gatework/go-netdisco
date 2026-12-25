@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.0] - 2026-12-25
+
+### Breaking changes
+
+- Use `netip.Addr` for device object operations and `NewPortRef` for port identity. Response fields retain upstream text.
+- Separate listing from deletion. Reject empty deletion options and require explicit acknowledgement for job-only filters. Add `Queue.Clear` and `Devices.ClearJobs`.
+- Replace mutable node search discriminators with `Kind()` and two-value accessors. Preserve omitted and explicitly empty collections.
+- Disable tenant-prefixed JSON writes before login by default. Only verified deployments should opt in with `WithTenantBodyWrites()`. See the [migration table](docs/migration.md).
+
+### Reliability and performance
+
+- Add `ErrWriteUnconfirmed` and `ErrTenantBodyWriteDisabled`. Validate write acknowledgements, required import fields, returned grants and singular object identities.
+- Keep login tokens and cookies in the same session. Share one bootstrap and one refresh per call with at most three business attempts.
+- Reject IPv6 unused-address enumeration in the typed IP inventory report and reject malformed encoded JSONB.
+- Remove per-match JSON maps in node search and the per-request device-field allowlist map. See [measurements](docs/review.md).
+- Restrict authentication recovery to response statuses received from the current request.
+- Keep request queries, transport details and server messages out of default request errors. Causes and `HTTPError.Message` remain available for explicit inspection.
+
 ## [0.1.2] - 2026-11-16
 
 - Reject missing or null deletion counts rather than reporting an unconfirmed zero.
@@ -56,6 +74,7 @@ worker and synthetic data without collector workers or real devices. See
 [upstream contracts](docs/upstream-contract.md) and
 [local verification](docs/verification.md).
 
-[0.1.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.1.0
-
+[0.2.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.2.0
+[0.1.2]: https://github.com/gatework/go-netdisco/releases/tag/v0.1.2
 [0.1.1]: https://github.com/gatework/go-netdisco/releases/tag/v0.1.1
+[0.1.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.1.0

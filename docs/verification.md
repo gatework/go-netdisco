@@ -17,6 +17,11 @@ Local checks were run against the working tree based on `c0ce530`. The [review](
 | `make integration` with race detection | All 79 default operations, 34 default reports plus one custom report, user lifecycle and tenant isolation passed. The fixture removed its containers, network and volume. |
 | Downstream compatibility | Compiled a consumer’s device package with `go test -run '^$'` in a temporary workspace resolving this checkout. No downstream test cases ran. |
 
+GitHub could not allocate hosted ARM64 runners for the initial release checks.
+The v0.2.0 release uses macOS Intel on GitHub and local macOS ARM64 for
+the same checks. Future runs default to `macos-latest` when the temporary
+runner selection is unset.
+
 The host's default Go 1.27.4 failed `make vuln` with four standard-library findings. The local scan reported [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052), [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051), [GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049) and [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038). The same tree passed on Go 1.27.5. The minimum-version test is a compatibility check. The repository keeps `go 1.27.0` in `go.mod`.
 
 The shared Makefile selects the local toolchain. To reproduce the patched check in one shell command, put the selected Go binary first on the path for that command.

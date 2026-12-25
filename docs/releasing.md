@@ -24,3 +24,11 @@ binary archives to rebuild or upload.
 If a version or draft already exists, inspect it before retrying publication.
 A failed or queued workflow is not a successful release gate. Repository
 visibility is independent of version publication.
+
+## Hosted macOS capacity
+
+CI uses `macos-latest` by default. If GitHub cancels jobs for lack of
+Apple Silicon runners, the repository variable `NETDISCO_CI_MACOS_INTEL=true`
+selects [GitHub's macOS Intel runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
+for new runs. Both runners execute the same checks. Verify the same revision
+on local ARM64 and remove the temporary variable after the release checks.

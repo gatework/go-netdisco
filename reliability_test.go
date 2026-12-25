@@ -1,26 +1,31 @@
 package netdisco_test
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"strconv"
+	"sync"
 	"testing"
 
 	netdisco "github.com/gatework/go-netdisco"
 )
 
 func TestDeletionRequiresCount(t *testing.T) {
-	for _, body := range []string{`{}`, `{"deleted":null}`, `{"deleted":0}`, `{"deleted":"2"}`} {
+	for _, body := range []string{`{}`, `{"deleted":null}`, `{"deleted":-1}`, `{"deleted":"-1"}`, `{"deleted":0}`, `{"deleted":"2"}`} {
 		t.Run(body, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 			defer server.Close()
 			c := newClient(t, server.URL)
-			for _, call := range []func() (int64, error){func() (int64, error) { return c.Queue.Delete(t.Context(), netdisco.JobFilter{}) }, func() (int64, error) {
-				return c.Devices.DeleteJobs(t.Context(), "192.0.2.1", netdisco.DeviceJobsFilter{})
+			for _, call := range []func() (int64, error){func() (int64, error) { return c.Queue.Clear(t.Context()) }, func() (int64, error) {
+				return c.Devices.ClearJobs(t.Context(), netip.MustParseAddr("192.0.2.1"))
 			}} {
 				n, err := call()
-				invalid := body == `{}` || body == `{"deleted":null}`
-				if (err != nil) != invalid {
+				invalid := body != `{"deleted":0}` && body != `{"deleted":"2"}`
+				if (err != nil) != invalid || errors.Is(err, netdisco.ErrWriteUnconfirmed) != invalid {
 					t.Fatalf("count %d error %v", n, err)
 				}
 				if body == `{"deleted":"2"}` && n != 2 {
@@ -50,16 +55,45 @@ func TestDeviceIteratorSnapshotsQuery(t *testing.T) {
 	seq := c.Devices.All(t.Context(), opts)
 	opts.Vendors[0] = "changed"
 	match = true
-	for range 2 {
-		count := 0
-		for _, err := range seq {
-			if err != nil {
-				t.Fatal(err)
+	var group sync.WaitGroup
+	for range 6 {
+		group.Go(func() {
+			count := 0
+			for _, err := range seq {
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				count++
 			}
-			count++
+			if count != 1 {
+				t.Errorf("rows %d", count)
+			}
+		})
+	}
+	group.Wait()
+}
+
+func TestDeviceIteratorOffsetOverflow(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if calls != 1 || r.URL.Query().Get("offset") != strconv.Itoa(math.MaxInt) {
+			t.Fatal("wrapped offset")
 		}
-		if count != 1 {
-			t.Fatalf("rows %d", count)
+		return fixtureResponse(200, `[{"ip":"192.0.2.5"}]`), nil
+	})
+	opts := netdisco.DeviceSearchOptions{Page: &netdisco.PageOptions{Offset: math.MaxInt, Limit: 1}}
+	rows, failures := 0, 0
+	for _, err := range c.Devices.All(t.Context(), opts) {
+		if err != nil {
+			failures++
+		} else {
+			rows++
 		}
+	}
+	if calls != 1 || rows != 1 || failures != 1 {
+		t.Fatalf("calls=%d rows=%d failures=%d", calls, rows, failures)
 	}
 }

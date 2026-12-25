@@ -51,6 +51,7 @@ func TestJSONFields(t *testing.T) {
 		{name: "encoded object", input: `"{\"count\":9007199254740993}"`},
 		{name: "null", input: `null`, wantNil: true},
 		{name: "invalid", input: `"not json"`, wantError: true},
+		{name: "encoded null", input: `"null"`, wantError: true},
 		{name: "array", input: `[]`, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

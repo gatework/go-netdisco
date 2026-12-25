@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 )
@@ -31,6 +32,9 @@ func (f *JSONFields) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := jsonv2.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode custom fields: %w", err)
+	}
+	if fields == nil {
+		return errors.New("netdisco: encoded custom fields must be an object")
 	}
 	*f = fields
 	return nil
@@ -115,17 +119,71 @@ func decodeInteger[T ~int | ~int64](data []byte, out *T) error {
 
 func decodeJSON(data []byte, out any) error { return jsonv2.Unmarshal(data, out, wireOptions) }
 
+// A non-null error field contradicts a successful write acknowledgement.
+// Fail decoding without carrying server text into the default error message.
+type rejection struct{}
+
+func (*rejection) UnmarshalJSON([]byte) error {
+	return errors.New("netdisco: error in write acknowledgement")
+}
+
+type tokenGrant struct {
+	Token
+	Error *rejection `json:"error"`
+}
+
 // deletionResult distinguishes a confirmed zero count from a missing acknowledgment.
 type deletionResult struct {
-	Deleted *int64 `json:"deleted"`
+	Deleted *int64     `json:"deleted"`
+	Error   *rejection `json:"error"`
 }
 
 func (r deletionResult) count(err error) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if r.Deleted == nil {
-		return 0, errors.New("netdisco: deletion response contains no deleted count")
+	if r.Deleted == nil || *r.Deleted < 0 {
+		return 0, unconfirmed(errors.New("netdisco: missing or invalid deletion count"))
 	}
 	return *r.Deleted, nil
+}
+
+type responseReader struct {
+	reader    io.Reader
+	remaining int64
+}
+
+func (r *responseReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if r.remaining == 0 {
+		var b [1]byte
+		n, err := r.reader.Read(b[:])
+		if n > 0 {
+			return 0, ErrResponseTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	n, err := r.reader.Read(p)
+	r.remaining -= int64(n)
+	return n, err
+}
+
+// emptyAck is the pinned logout/import response. An unrelated object (e.g.
+// a proxy's JSON error with HTTP 200) must not confirm a write.
+type emptyAck struct{}
+
+func (*emptyAck) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := jsonv2.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields == nil || len(fields) != 0 {
+		return errors.New("netdisco: expected an empty acknowledgement object")
+	}
+	return nil
 }

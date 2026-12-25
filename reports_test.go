@@ -522,3 +522,20 @@ func TestReportsDecodePinnedRuntimeRows(t *testing.T) {
 		}
 	})
 }
+
+func TestIPInventoryIPv6Never(t *testing.T) {
+	t.Parallel()
+	c := transportClient(t, func(*http.Request) (*http.Response, error) {
+		t.Error("unsupported inventory request sent")
+		return fixtureResponse(200, "[]"), nil
+	})
+	for _, subnet := range []string{"2001:db8::1", "2001:db8::/64"} {
+		if _, err := c.Reports.IPInventory(t.Context(), &netdisco.IPInventoryOptions{Subnet: subnet, Never: new(true)}); err == nil {
+			t.Errorf("allowed unused addresses in %q", subnet)
+		}
+	}
+	var reports netdisco.Reports
+	if _, err := reports.List(t.Context()); err == nil {
+		t.Error("discovered reports without a client")
+	}
+}

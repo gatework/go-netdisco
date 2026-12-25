@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,6 +20,18 @@ const (
 	NodeIncludeNetBIOS      NodeInclude = "netbios"
 	NodeIncludeManufacturer NodeInclude = "manufacturer"
 )
+
+// String returns the server spelling of the value.
+func (i NodeInclude) String() string { return string(i) }
+
+// Valid reports whether the server can include this relation.
+func (i NodeInclude) Valid() bool {
+	switch i {
+	case NodeIncludeWireless, NodeIncludeIPs, NodeIncludeNetBIOS, NodeIncludeManufacturer:
+		return true
+	}
+	return false
+}
 
 // NodeListOptions controls VLAN node lists. ActiveOnly defaults to true.
 type NodeListOptions struct {
@@ -39,12 +52,10 @@ func nodeListQuery(active *bool, includes []NodeInclude) (url.Values, error) {
 	setBool(query, "active_only", active)
 	values := make([]string, 0, len(includes))
 	for _, include := range includes {
-		switch include {
-		case NodeIncludeWireless, NodeIncludeIPs, NodeIncludeNetBIOS, NodeIncludeManufacturer:
-			values = append(values, string(include))
-		default:
+		if !include.Valid() {
 			return nil, fmt.Errorf("netdisco: unsupported node include %q", include)
 		}
+		values = append(values, string(include))
 	}
 	setString(query, "include", strings.Join(values, ","))
 	return query, nil
@@ -52,16 +63,16 @@ func nodeListQuery(active *bool, includes []NodeInclude) (url.Values, error) {
 
 // OnDevice returns node sightings for a canonical device IP. Unknown devices
 // normally produce an empty list because this route searches node rows directly.
-func (s *Nodes) OnDevice(ctx context.Context, ip string, opts DeviceNodesOptions) ([]Node, error) {
-	if strings.TrimSpace(ip) == "" {
-		return nil, errors.New("netdisco: device IP is required")
+func (s *Nodes) OnDevice(ctx context.Context, ip netip.Addr, opts DeviceNodesOptions) ([]Node, error) {
+	if err := validateDevice(ip); err != nil {
+		return nil, err
 	}
 	query, err := nodeListQuery(opts.ActiveOnly, opts.Include)
 	if err != nil {
 		return nil, err
 	}
 	setBool(query, "port_context", opts.PortContext)
-	return get[[]Node](ctx, s.client, apiPath("object", "device", ip, "nodes"), query)
+	return get[[]Node](ctx, s.owner(), apiPath("object", "device", ip.String(), "nodes"), query)
 }
 
 // InVLAN returns node sightings in a numeric VLAN. This route has no port
@@ -74,5 +85,5 @@ func (s *Nodes) InVLAN(ctx context.Context, vlan int, opts NodeListOptions) ([]N
 	if err != nil {
 		return nil, err
 	}
-	return get[[]Node](ctx, s.client, apiPath("object", "vlan", strconv.Itoa(vlan), "nodes"), query)
+	return get[[]Node](ctx, s.owner(), apiPath("object", "vlan", strconv.Itoa(vlan), "nodes"), query)
 }

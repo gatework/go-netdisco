@@ -14,7 +14,7 @@ services:
       - database:/var/lib/postgresql
       - ./tenant.sql:/docker-entrypoint-initdb.d/zz-tenant.sql:ro
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U netdisco -d netdisco']
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U netdisco -d netdisco']
       interval: 1s
       timeout: 3s
       retries: 60

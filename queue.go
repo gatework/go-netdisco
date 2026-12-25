@@ -22,9 +22,7 @@ type JobSpec struct {
 	Extra  string `json:"extra,omitzero"`
 }
 
-// JobFilter selects jobs. Limit affects listing only. An empty filter to Delete
-// deletes all jobs and clears the skiplist. Only Device, Action and Backend
-// constrain skiplist deletion; other filters apply to jobs only.
+// JobFilter selects jobs for listing. Limit must be positive when set.
 type JobFilter struct {
 	Limit    *int
 	Device   string
@@ -100,12 +98,12 @@ func (q *Queue) Status(ctx context.Context, since string) (QueueStatus, error) {
 	}
 	values := make(url.Values)
 	setString(values, "since", since)
-	return get[QueueStatus](ctx, q.client, apiPath("queue", "status"), values)
+	return get[QueueStatus](ctx, q.owner(), apiPath("queue", "status"), values)
 }
 
 // Backends returns names reported by the backend skiplist.
 func (q *Queue) Backends(ctx context.Context) ([]string, error) {
-	return get[[]string](ctx, q.client, apiPath("queue", "backends"), nil)
+	return get[[]string](ctx, q.owner(), apiPath("queue", "backends"), nil)
 }
 
 // Jobs returns the server's newest-first bounded listing. There is no offset.
@@ -114,7 +112,7 @@ func (q *Queue) Jobs(ctx context.Context, filter JobFilter) ([]Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	return get[[]Job](ctx, q.client, apiPath("queue", "jobs"), values)
+	return get[[]Job](ctx, q.owner(), apiPath("queue", "jobs"), values)
 }
 
 // Submit submits a batch. Success proves the server accepted it, not that a
@@ -130,33 +128,26 @@ func (q *Queue) Submit(ctx context.Context, jobs []JobSpec) error {
 		}
 	}
 	result, err := send[struct {
-		Success bool `json:"success"`
+		Error   *rejection `json:"error"`
+		Success *bool      `json:"success"`
 	}](
-		ctx, q.client, http.MethodPost, apiPath("queue", "jobs"), nil, jobs,
+		ctx, q.owner(), http.MethodPost, apiPath("queue", "jobs"), nil, jobs,
 	)
 	if err != nil {
 		return err
 	}
-	if !result.Success {
+	if result.Success == nil {
+		return unconfirmed(errors.New("netdisco: missing submission acknowledgement"))
+	}
+	if !*result.Success {
 		return errors.New("netdisco: queue submission was not accepted")
 	}
 	return nil
 }
 
-// Delete deletes matching jobs AND skiplist entries. Only Device, Action and
-// Backend constrain the skiplist: filtering solely by Port, Status, Username or
-// UserIP still clears every skiplist entry. The count includes jobs only. An
-// empty filter clears the queue. Limit is invalid for deletion.
-func (q *Queue) Delete(ctx context.Context, filter JobFilter) (int64, error) {
-	if filter.Limit != nil {
-		return 0, errors.New("netdisco: limit is not supported when deleting jobs")
+func (q *Queue) owner() *Client {
+	if q == nil {
+		return nil
 	}
-	values, err := filter.values()
-	if err != nil {
-		return 0, err
-	}
-	result, err := send[deletionResult](
-		ctx, q.client, http.MethodDelete, apiPath("queue", "jobs"), values, nil,
-	)
-	return result.count(err)
+	return q.client
 }

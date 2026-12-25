@@ -1,8 +1,54 @@
-# Migrating to the grouped client
+# Migrating go-netdisco
+
+## From v0.1.2 to v0.2.0
+
+The module path, Go 1.27 minimum, `New`, grouped services and the generic `Reports.Run[T]` signature stay in place. This is a direct v0 migration. Old call signatures have no compatibility aliases.
+
+| v0.1.2 | Replacement | Migration rule |
+| --- | --- | --- |
+| `Devices.Get(ctx, ip)` and other device objects with a string IP | `Devices.Get(ctx, addr)` and corresponding methods | Parse once with `netip.ParseAddr`. Reject errors and scoped addresses. |
+| `Nodes.OnDevice(ctx, ip, opts)` | `Nodes.OnDevice(ctx, addr, opts)` | `Nodes.InVLAN` still takes an integer VLAN. |
+| `Ports.Get(ctx, ip, name)` and all port relations | `Ports.Get(ctx, ref)` and corresponding methods | Use `ref, err := netdisco.NewPortRef(addr, name)`. Pass the raw name including slashes. Read it through `ref.Device()` and `ref.Name()`. |
+| `Devices.ImportNodes(ctx, ip, rows)`, `Devices.ImportARPs(ctx, ip, rows)` | Same methods with `addr` | Require a nonempty batch, MAC and either port or IP. Explicit VLAN zero, DNS omission and input order survive encoding. |
+| `Queue.Jobs(ctx, JobFilter{...})` | Unchanged | A positive optional limit applies only to listing. |
+| `Queue.Delete(ctx, JobFilter{...})` | `Queue.Delete(ctx, JobDeleteOptions{...})` | No limit. Confirm any job-only filters with `AllowBroaderSkiplist`. |
+| `Devices.DeleteJobs(ctx, ip, DeviceJobsFilter{...})` | `Devices.DeleteJobs(ctx, addr, DeviceJobDeleteOptions{...})` | The address always restricts both sets. Action and backend can further restrict the skiplist. |
+| Empty global or device deletion filter | `Queue.Clear(ctx)` or `Devices.ClearJobs(ctx, addr)` | Empty options always fail, even with the confirmation flag. Use full removal only when explicitly intended. |
+| `result.Kind` | `result.Kind()` | The zero value is `NodeSearchEmpty` and marshals to `[]`. |
+| `result.ByMAC`, `result.ByAddress` | `mac, ok := result.ByMAC()`, `addr, ok := result.ByAddress()` | Check the boolean. Decode fixture JSON instead of constructing conflicting field combinations. |
+| `match.IP`, `match.NetBIOS` | `ip, ok := match.IP()`, `nb, ok := match.NetBIOS()` | A NetBIOS match can have an IP. Its discriminator is the presence of the nullable name column. |
+| Unconditional writes with `WithTenant` | Handle `ErrTenantBodyWriteDisabled` | Keep the default guard on stock 2.117002. Only a verified fix to raw body forwarding justifies adding `WithTenantBodyWrites()`. |
+| Treat every error as a failed write | Check `errors.Is(err, netdisco.ErrWriteUnconfirmed)` | Inspect underlying causes and HTTP errors. Reconcile before any retry. |
+| `Reports.IPInventory` with IPv6 and `Never: new(true)` | Omit `Never` for IPv6 | The pinned implementation can substitute an unrelated IPv4 subnet. |
+
+Device methods using an address include `Get`, `IPs`, `VLANs`, `Ports`, `Modules`, `PortVLANs`, `WirelessPorts`, `SSIDs`, `PoweredPorts`, `PowerModules`, `Neighbors`, both imports and job removal. Port references apply to all 15 port object routes. Search filters, job plugin payloads and returned addresses, MACs, timestamps, speeds and textual VLANs keep their original representations. See the [complete operation matrix](operations.md).
+
+### Deletion requires two scope checks
+
+First select the jobs. Then check which device skiplist records the same call will remove. A status, port, username or user IP limits only the job set. A status-only selection can remove **every skiplist record in the tenant**, even when the job count is zero. An action matches an entire record if the action belongs to its set.
+
+```go
+// Remove jobs for one device and action. Matching skiplist records also go.
+n, err := client.Devices.DeleteJobs(ctx, addr, netdisco.DeviceJobDeleteOptions{
+    Action: "discover",
+})
+if errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+    // Reconcile both jobs and skiplist before deciding whether to retry.
+    return fmt.Errorf("check remote state for %s: %w", addr, err)
+}
+if err != nil {
+    return err
+}
+fmt.Printf("removed %d jobs\n", n)
+```
+
+A tenant guard failure happens before credential exchange or HTTP dispatch. It does not imply a remote change. Changing tenants or silently dropping `WithTenant` could target a different database. The [upstream notes](upstream-contract.md) explain this boundary.
+
+## From the original orange-cloudfoundry client
 
 The module path is now `github.com/gatework/go-netdisco`, with minimum Go 1.27. This redesign removes the former public HTTP machinery and compatibility aliases. Callers must update imports, construction, contexts, methods and result types together.
 
-## Construction and authentication
+### Construction and authentication
 
 ```go
 // Before
@@ -28,7 +74,7 @@ There is no insecure-TLS constructor flag. Configure the intended certificate au
 
 Remove application-side hourly login timers. Successful token exchanges update state, failed logins remain retryable, and simultaneous refreshes share an exchange. Non-401 failures no longer cause blind request replays. Response size and time limits are explicit options. Errors preserve inspectable causes.
 
-## Business methods
+### Business methods
 
 Every method below takes `context.Context` as its first argument.
 
@@ -52,7 +98,7 @@ Every method below takes `context.Context` as its first argument.
 
 `MarkAsFreeIfDownForRequest` becomes `PortUtilizationOptions`. A nil options pointer leaves defaults to the server. The report rows are now specific types rather than partial `Device` values.
 
-## Data and operational semantics
+### Data and operational semantics
 
 `DeviceDetails` is replaced by `Device`; projected searches return `DeviceSearchResult`. Former device/report/port structs are replaced with their operation's concrete return types. Initialisms use `IP`, `DNS`, `MAC`, `OS`, `VLAN`, `SSID`, `SNMP` and `APIKey`. Optional SQL values and projected columns are pointers: check for nil before reading them. Counts use integers, and power/ratios use floating point only where the source schema requires it.
 
@@ -60,8 +106,10 @@ Timestamp strings are not automatically parsed into `time.Time`. Netdisco's SQL 
 
 Use `HTTPError.StatusCode` for 401/403/404 distinctions. Empty collections do not necessarily mean the parent exists; several upstream relation queries return an empty list for a missing parent. Missing singular objects generally return 404.
 
+Default request errors omit query strings, transport details and server messages. Use `errors.Is` and `errors.As` to inspect causes. Treat `HTTPError.Message` and wrapped causes as sensitive. Only an actual HTTP 401 response can trigger authentication recovery.
+
 `Auth.Logout` is session termination, while `Users.RevokeToken` is administrative revocation. Do not infer remote revocation from logout's 200 response. Queue/import acceptance, queue inspection and completed device processing are distinct stages. See [upstream contracts](upstream-contract.md) for the exact baseline's limitations.
 
-## Reliability updates
+### Earlier v0.1.2 reliability updates
 
-Public call signatures are unchanged. Queue and device job deletion now require a non-null `deleted` count; malformed acknowledgments return an error and are never retried. `Devices.All` captures filters when created, while network access and errors remain lazy. Concurrent credential callers share an exchange with its own timeout; canceling one caller does not cancel other waiters. When all callers leave, the exchange is canceled before another may start.
+The v0.1.2 patch retained its signatures. Queue and device job deletion require a non-null `deleted` count; malformed acknowledgments return an error and are never retried. `Devices.All` captures filters when created, while network access and errors remain lazy. Concurrent credential callers share an exchange with its own timeout; canceling one caller does not cancel other waiters. When all callers leave, the exchange is canceled before another may start.

@@ -224,25 +224,28 @@ func TestNodeSearchTypedVariants(t *testing.T) {
 			defer server.Close()
 			c := newClient(t, server.URL)
 			got, err := c.Nodes.Search(t.Context(), netdisco.NodeSearchOptions{Q: "host & alias", DevicePorts: new(false), PortContext: new(true), DateRange: "2026-11-01 to 2026-11-07"})
-			if err != nil || got.Kind != tc.kind {
+			if err != nil || got.Kind() != tc.kind {
 				t.Fatalf("search = %+v, %v", got, err)
 			}
-			switch tc.name {
-			case "empty":
-				if got.ByMAC != nil || got.ByAddress != nil {
-					t.Fatalf("empty union = %+v", got)
+			mac, byMAC := got.ByMAC()
+			addr, byAddress := got.ByAddress()
+			if byMAC != (tc.kind == netdisco.NodeSearchByMAC) || byAddress != (tc.kind == netdisco.NodeSearchByAddress) {
+				t.Fatalf("variant flags = %v, %v", byMAC, byAddress)
+			}
+			if byMAC && (mac.Ports != nil || mac.IPs[0].Active == nil || !*mac.IPs[0].Active || *mac.Sightings[0].PortMACCount != 2) {
+				t.Fatalf("MAC fields = %+v", mac)
+			}
+			if byAddress {
+				ip, isIP := addr.MACs[0].IP()
+				nb, isNetBIOS := addr.MACs[0].NetBIOS()
+				if isIP == isNetBIOS || isIP != (tc.name == "ip") {
+					t.Fatal("wrong address variant")
 				}
-			case "mac":
-				if got.ByMAC.Ports != nil || got.ByMAC.IPs[0].Active == nil || !*got.ByMAC.IPs[0].Active || *got.ByMAC.Sightings[0].PortMACCount != 2 {
-					t.Fatalf("MAC fields = %+v", got.ByMAC)
+				if isIP && (ip.Active == nil || *ip.Active) {
+					t.Fatalf("IP match = %+v", ip)
 				}
-			case "ip":
-				if got.ByAddress.MACs[0].IP == nil || got.ByAddress.MACs[0].NetBIOS != nil || *got.ByAddress.MACs[0].IP.Active {
-					t.Fatalf("IP match = %+v", got.ByAddress.MACs[0])
-				}
-			case "netbios":
-				if got.ByAddress.MACs[0].IP != nil || got.ByAddress.MACs[0].NetBIOS == nil || got.ByAddress.MACs[0].NetBIOS.IP != nil || *got.ByAddress.MACs[0].NetBIOS.Server {
-					t.Fatalf("NetBIOS match = %+v", got.ByAddress.MACs[0])
+				if isNetBIOS && (nb.IP != nil || nb.Server == nil || *nb.Server) {
+					t.Fatalf("NetBIOS match = %+v", nb)
 				}
 			}
 			if _, err := json.Marshal(got); err != nil {
@@ -255,11 +258,15 @@ func TestNodeSearchTypedVariants(t *testing.T) {
 func TestNodeSearchRejectsMalformedShapesWithoutOverwriting(t *testing.T) {
 	t.Parallel()
 	for _, body := range []string{`null`, `{}`, `[{}]`, `{"macs":[],"ips":[]}`, `{"macs":[],"macs":[]}`, `{"macs":[{"ip":"192.0.2.1","active":"unknown"}]}`, `{"sightings":[{"port_mac_count":"broken"}]}`} {
-		result := netdisco.NodeSearchResult{Kind: netdisco.NodeSearchEmpty}
+		var result netdisco.NodeSearchResult
+		if err := json.Unmarshal([]byte(`{"ips":[]}`), &result); err != nil {
+			t.Fatal(err)
+		}
+		prior, _ := result.ByMAC()
 		if err := json.Unmarshal([]byte(body), &result); err == nil {
 			t.Errorf("invalid response %s succeeded", body)
 		}
-		if result.Kind != netdisco.NodeSearchEmpty || result.ByMAC != nil || result.ByAddress != nil {
+		if after, ok := result.ByMAC(); !ok || after != prior {
 			t.Errorf("failed decode overwrote prior value: %+v", result)
 		}
 	}
@@ -294,5 +301,73 @@ func TestSearchJoinedShapesFromPinnedRuntime(t *testing.T) {
 	vlans, err := c.VLANs.Search(t.Context(), netdisco.VLANSearchOptions{Q: "100"})
 	if err != nil || len(vlans) != 2 || vlans[0].VLANs == nil || vlans[0].VLANs.VLAN != 100 || vlans[1].OS != nil || vlans[1].PortCount == nil || *vlans[1].PortCount != 0 {
 		t.Fatalf("VLAN fixture = %+v, %v", vlans, err)
+	}
+}
+
+func TestNodeSearchShapeAndRoundTrip(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{`{"macs":[null]}`, `{"macs":null,"ips":[]}`, `{"macs":[{"ip":"a","vrf":"b","nbname":null}]}`, `{"macs":[{}]}`, `{"macs":[{"unexpected":1}]}`, `{"macs":null}`, `{"macs":[{"ip":null}]}`} {
+		var result netdisco.NodeSearchResult
+		if err := json.Unmarshal([]byte(input), &result); err == nil {
+			t.Errorf("accepted %s", input)
+		}
+	}
+	for _, input := range []string{
+		`{"ips":[],"sightings":[],"netbios":[],"wireless":[],"ports":[]}`,
+		`{"ips":[],"sightings":[],"netbios":[],"wireless":[]}`,
+	} {
+		var result netdisco.NodeSearchResult
+		if err := json.Unmarshal([]byte(input), &result); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(result)
+		if err != nil || string(data) != input {
+			t.Errorf("round trip got %s, %v, want %s", data, err, input)
+		}
+	}
+}
+
+func TestNodeCollectionPresence(t *testing.T) {
+	t.Parallel()
+	var result netdisco.NodeSearchResult
+	if data, err := json.Marshal(result); err != nil || string(data) != "[]" {
+		t.Fatalf("empty: %s %v", data, err)
+	}
+	if _, err := json.Marshal(netdisco.NodeAddressMatch{}); err == nil {
+		t.Error("invented an address row")
+	}
+	if err := json.Unmarshal([]byte(`{"macs":[{"ip":"192.0.2.2","nbname":null,"future":1}]}`), &result); err != nil {
+		t.Fatal(err)
+	}
+	rows, ok := result.ByAddress()
+	if !ok || len(rows.MACs) != 1 {
+		t.Fatal("missing address row")
+	}
+	match := rows.MACs[0]
+	before, ok := match.NetBIOS()
+	if !ok || before.IP == nil || before.Name != nil {
+		t.Fatal("nullable NetBIOS name lost")
+	}
+	if err := json.Unmarshal([]byte(`{"ip":null}`), &match); err == nil {
+		t.Fatal("accepted invalid IP row")
+	}
+	if after, ok := match.NetBIOS(); !ok || before != after {
+		t.Fatal("failed decode changed match")
+	}
+	for _, present := range []bool{false, true} {
+		var node netdisco.Node
+		if present {
+			node.IPs = []netdisco.NodeIP{}
+			node.Wireless = []netdisco.NodeWireless{}
+		}
+		data, err := json.Marshal(node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{`"ips":[]`, `"wireless":[]`} {
+			if strings.Contains(string(data), field) != present {
+				t.Errorf("field %s presence in %s", field, data)
+			}
+		}
 	}
 }

@@ -42,7 +42,25 @@ for my $tenant ('netdisco', 'lab') {
         location => 'integration-lab', mac => '02:00:00:00:10:00',
         custom_fields => '{"owner":"integration"}', tags => ['fixture'],
     });
-    next if $tenant eq 'lab';
+    # Unique backend names make whole-row deletion observable via Queue.Backends.
+    for my $record (
+        ['both', '192.0.2.10', ['discover', 'macsuck']],
+        ['arp', '192.0.2.10', ['arpnip']],
+        ['other', '192.0.2.11', ['discover']],
+    ) {
+        $schema->resultset('DeviceSkip')->update_or_create({
+            backend => "$tenant-$record->[0]", device => $record->[1],
+            actionset => $record->[2],
+        });
+    }
+    if ($tenant eq 'lab') {
+        # Exercise tenant DELETE without relying on forwarded POST bodies.
+        $schema->resultset('Admin')->create({
+            device => '192.0.2.10', action => 'discover', status => 'queued',
+            username => 'integration-admin', userip => '127.0.0.1',
+        });
+        next;
+    }
 
     $schema->resultset('Device')->update_or_create({
         ip => '192.0.2.11', dns => 'switch-b.invalid', name => 'switch-b',

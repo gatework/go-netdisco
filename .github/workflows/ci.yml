@@ -16,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Keep the macOS check running when hosted Apple Silicon capacity is exhausted.
+        os:
+          - ubuntu-latest
+          - ${{ vars.NETDISCO_CI_MACOS_INTEL == 'true' && 'macos-26-intel' || 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

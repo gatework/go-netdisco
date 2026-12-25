@@ -75,3 +75,41 @@ func TestUpstreamSnapshotIntegrity(t *testing.T) {
 		t.Fatalf("manifest does not match all 79 upstream operations: snapshot=%d manifest=%d", len(derived), len(manifest))
 	}
 }
+
+// The review matrix should stay useful when the upstream snapshot changes.
+// Compare method/path pairs directly, independent of client route constants.
+func TestOperationMatrix(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/upstream/operations-2.117002.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var operations []struct{ Method, Path string }
+	if err := json.Unmarshal(data, &operations); err != nil {
+		t.Fatal(err)
+	}
+	matrix, err := os.ReadFile("docs/operations.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := make(map[string]int)
+	for line := range strings.Lines(string(matrix)) {
+		if !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		cells := strings.Split(line, "|")
+		if len(cells) != 8 {
+			t.Fatalf("incomplete operation row %q", line)
+		}
+		counts[strings.Trim(cells[1], " `")]++
+	}
+	if len(counts) != len(operations) {
+		t.Fatalf("documented %d operations, want %d", len(counts), len(operations))
+	}
+	for _, op := range operations {
+		key := op.Method + " " + op.Path
+		if counts[key] != 1 {
+			t.Errorf("found %d rows for %s", counts[key], key)
+		}
+	}
+}

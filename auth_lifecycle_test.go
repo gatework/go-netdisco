@@ -1,126 +1,152 @@
-package netdisco
+package netdisco_test
 
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
+
+	"github.com/gatework/go-netdisco"
 )
 
-type loginTransport func(*http.Request) (*http.Response, error)
+func loginAsync(ctx context.Context, c *netdisco.Client) <-chan error {
+	done := make(chan error, 1)
+	go func() { _, err := c.Auth.Login(ctx); done <- err }()
+	return done
+}
 
-func (f loginTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// The private waiter count is only a synchronization barrier; assertions use Login.
 func TestLoginCancellationOwnership(t *testing.T) {
 	for _, all := range []bool{false, true} {
 		t.Run(map[bool]string{false: "initiator exits", true: "all callers exit"}[all], func(t *testing.T) {
-			entered, release, canceled := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			c, err := New("http://example.test", WithCredentials("user", "password"), WithHTTPClient(&http.Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
-				close(entered)
-				select {
-				case <-release:
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"api_key":"good"}`)), Header: make(http.Header)}, nil
-				case <-r.Context().Done():
-					close(canceled)
-					return nil, r.Context().Err()
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				var calls, canceled atomic.Int32
+				c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+					calls.Add(1)
+					select {
+					case <-release:
+						return fixtureResponse(200, `{"api_key":"good"}`), nil
+					case <-r.Context().Done():
+						canceled.Add(1)
+						return nil, r.Context().Err()
+					}
+				}, netdisco.WithCredentials("user", "password"))
+				first, stopFirst := context.WithCancel(t.Context())
+				defer stopFirst()
+				second, stopSecond := context.WithCancel(t.Context())
+				defer stopSecond()
+				a := loginAsync(first, c)
+				synctest.Wait()
+				b := loginAsync(second, c)
+				synctest.Wait()
+				stopFirst()
+				if err := <-a; !errors.Is(err, context.Canceled) || !errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+					t.Fatalf("first caller: %v", err)
 				}
-			})}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			first, stopFirst := context.WithCancel(t.Context())
-			defer stopFirst()
-			second, stopSecond := context.WithCancel(t.Context())
-			defer stopSecond()
-			results := make(chan error, 2)
-			go func() { _, err := c.Auth.Login(first); results <- err }()
-			<-entered
-			go func() { _, err := c.Auth.Login(second); results <- err }()
-			deadline := time.Now().Add(time.Second)
-			for {
-				c.authMu.Lock()
-				joined := c.loginFlight != nil && c.loginFlight.waiters == 2
-				c.authMu.Unlock()
-				if joined {
-					break
+				synctest.Wait()
+				if canceled.Load() != 0 || calls.Load() != 1 {
+					t.Fatal("canceled a shared exchange or started another")
 				}
-				if time.Now().After(deadline) {
-					t.Fatal("waiter did not join")
+				if all {
+					stopSecond()
+					if err := <-b; !errors.Is(err, context.Canceled) {
+						t.Fatalf("second caller: %v", err)
+					}
+					synctest.Wait()
+					if canceled.Load() != 1 {
+						t.Fatal("the last caller did not cancel the exchange")
+					}
+				} else {
+					close(release)
+					if err := <-b; err != nil {
+						t.Fatal(err)
+					}
 				}
-				time.Sleep(time.Millisecond)
-			}
-			stopFirst()
-			if err := <-results; !errors.Is(err, context.Canceled) {
-				t.Fatalf("first caller: %v", err)
-			}
-			if all {
-				stopSecond()
-				if err := <-results; !errors.Is(err, context.Canceled) {
-					t.Fatalf("second caller: %v", err)
-				}
-				select {
-				case <-canceled:
-				case <-time.After(time.Second):
-					t.Fatal("exchange not canceled")
-				}
-			} else {
-				close(release)
-				if err := <-results; err != nil {
-					t.Fatal(err)
-				}
-			}
+			})
 		})
 	}
 }
 
 func TestAbandonedLoginCannotPublish(t *testing.T) {
-	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	c, err := New("http://example.test", WithCredentials("user", "password"), WithHTTPClient(&http.Client{Transport: loginTransport(func(r *http.Request) (*http.Response, error) {
-		token := "new"
-		if calls.Add(1) == 1 {
-			close(entered)
-			<-r.Context().Done()
-			close(canceled)
-			<-release // A transport may finish after observing cancellation.
-			token = "old"
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var logins atomic.Int32
+		c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("Cookie") != "" {
+				t.Error("abandoned cookie leaked")
+			}
+			if r.URL.Path != "/login" {
+				if r.Header.Get("Authorization") != "Bearer new" {
+					t.Error("stale login published")
+				}
+				return fixtureResponse(200, "{}"), nil
+			}
+			if logins.Add(1) == 1 {
+				<-r.Context().Done()
+				<-release // A transport may deliver a response after cancellation.
+				resp := fixtureResponse(200, `{"api_key":"old"}`)
+				resp.Header.Add("Set-Cookie", "session=old; Path=/")
+				return resp, nil
+			}
+			return fixtureResponse(200, `{"api_key":"new"}`), nil
+		}, netdisco.WithCredentials("user", "password"))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := loginAsync(ctx, c)
+		synctest.Wait()
+		cancel()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"api_key":"` + token + `"}`))}, nil
-	})}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	first := make(chan error, 1)
-	go func() { _, err := c.Auth.Login(ctx); first <- err }()
-	<-entered
-	cancel()
-	if err := <-first; !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
-	<-canceled
-	c.authMu.Lock()
-	flight := c.loginFlight
-	c.authMu.Unlock()
-	second := make(chan Token, 1)
-	failures := make(chan error, 1)
-	go func() { token, err := c.Auth.Login(t.Context()); second <- token; failures <- err }()
-	close(release)
-	<-flight.done
-	if token := <-second; token.APIKey != "new" {
-		t.Fatalf("token %q", token.APIKey)
-	}
-	if err := <-failures; err != nil {
-		t.Fatal(err)
-	}
-	token, generation := c.authentication()
-	if token.APIKey != "new" || generation != 1 || calls.Load() != 2 {
-		t.Fatalf("state %q generation %d calls %d", token.APIKey, generation, calls.Load())
-	}
+		second := loginAsync(t.Context(), c)
+		synctest.Wait()
+		if logins.Load() != 1 {
+			t.Error("overlapping credential exchanges")
+		}
+		close(release)
+		if err := <-second; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Statistics(t.Context()); err != nil || logins.Load() != 2 {
+			t.Fatalf("login state: %v, %d calls", err, logins.Load())
+		}
+	})
+}
+
+func TestLogoutSupersedesInFlightLogin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var logins atomic.Int32
+		c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/login":
+				if logins.Add(1) == 1 {
+					<-release
+					return fixtureResponse(200, `{"api_key":"stale"}`), nil
+				}
+				return fixtureResponse(200, `{"api_key":"fresh"}`), nil
+			case "/logout":
+				return fixtureResponse(200, "{}"), nil
+			default:
+				if r.Header.Get("Authorization") != "Bearer fresh" {
+					t.Error("stale login won over logout")
+				}
+				return fixtureResponse(200, "{}"), nil
+			}
+		}, netdisco.WithCredentials("user", "password"))
+		login := loginAsync(t.Context(), c)
+		synctest.Wait()
+		if err := c.Auth.Logout(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		if err := <-login; !errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+			t.Fatalf("late login: %v", err)
+		}
+		if _, err := c.Statistics(t.Context()); err != nil || logins.Load() != 2 {
+			t.Fatalf("login state: %v, %d calls", err, logins.Load())
+		}
+	})
 }

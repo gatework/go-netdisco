@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -186,4 +187,26 @@ func TestWriteDeadlineIncludesTenantRecovery(t *testing.T) {
 			t.Fatalf("deadline calls=%d error=%v", calls, err)
 		}
 	})
+}
+
+func TestDelegatedLoginDoesNotMarkUnsentWrite(t *testing.T) {
+	t.Parallel()
+	credentials := netdisco.WithCredentials("reader", "fixture")
+	inner := transportClient(t, func(*http.Request) (*http.Response, error) {
+		return nil, io.ErrUnexpectedEOF
+	}, credentials)
+	c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/login" {
+			t.Error("business request dispatched after login failure")
+		}
+		_, err := inner.Auth.Login(r.Context())
+		return nil, err
+	}, credentials)
+	err := c.Queue.Submit(t.Context(), []netdisco.JobSpec{{Action: "discover"}})
+	if errors.Is(err, netdisco.ErrWriteUnconfirmed) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("wrong operation outcome: %v", err)
+	}
+	if _, ok := errors.AsType[*url.Error](err); !ok {
+		t.Error("lost underlying transport error")
+	}
 }

@@ -82,9 +82,23 @@ func unconfirmed(err error) error { return &unconfirmedWriteError{cause: err} }
 // cannot make the caller's still unsent (or rejected) data operation ambiguous.
 func dataLoginError(err error) error {
 	if failure, ok := errors.AsType[*unconfirmedWriteError](err); ok {
-		return failure.cause
+		err = failure.cause
+	}
+	if errors.Is(err, ErrWriteUnconfirmed) {
+		return &implicitLoginError{cause: err}
 	}
 	return err
 }
+
+// An injected transport may perform a separate write of its own. Forward
+// diagnostic lookups without letting its write marker cross the login boundary.
+// Unwrap would let errors.Is walk past the boundary.
+type implicitLoginError struct{ cause error }
+
+func (e *implicitLoginError) Error() string { return e.cause.Error() }
+func (e *implicitLoginError) Is(target error) bool {
+	return target != ErrWriteUnconfirmed && errors.Is(e.cause, target)
+}
+func (e *implicitLoginError) As(target any) bool { return errors.As(e.cause, target) }
 
 var errNoClient = invalidArgument("use New to construct a client")

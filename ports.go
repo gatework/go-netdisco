@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"net/netip"
 	"strings"
 )
 
@@ -22,7 +21,9 @@ func (s *Ports) Nodes(ctx context.Context, ref PortRef) ([]Node, error) {
 
 // ActiveNodes returns only active sightings on a port.
 func (s *Ports) ActiveNodes(ctx context.Context, ref PortRef) ([]Node, error) {
-	return portRows(ctx, s.owner(), ref, "active_nodes", func(r *Node, ref PortRef) bool { return ref.matches(r.Switch, r.Port) })
+	return portRows(ctx, s.owner(), ref, "active_nodes", func(r *Node, ref PortRef) bool {
+		return ref.matches(r.Switch, r.Port) && r.matchesActivity(nil)
+	})
 }
 
 // NodesWithAge returns all sightings with a server-formatted age.
@@ -32,7 +33,9 @@ func (s *Ports) NodesWithAge(ctx context.Context, ref PortRef) ([]NodeWithAge, e
 
 // ActiveNodesWithAge returns active sightings with a server-formatted age.
 func (s *Ports) ActiveNodesWithAge(ctx context.Context, ref PortRef) ([]NodeWithAge, error) {
-	return portRows(ctx, s.owner(), ref, "active_nodes_with_age", func(r *NodeWithAge, ref PortRef) bool { return ref.matches(r.Switch, r.Port) })
+	return portRows(ctx, s.owner(), ref, "active_nodes_with_age", func(r *NodeWithAge, ref PortRef) bool {
+		return ref.matches(r.Switch, r.Port) && r.matchesActivity(nil)
+	})
 }
 
 // PortVLANs returns tagged and untagged VLAN associations for a port.
@@ -97,8 +100,7 @@ func (s *Ports) AggregateMaster(ctx context.Context, ref PortRef) (DevicePort, e
 // Unlike Devices.Get, this route does not add a PoE summary.
 func (s *Ports) Neighbor(ctx context.Context, ref PortRef) (Device, error) {
 	row, err := portObject[Device](ctx, s.owner(), ref, "neighbor")
-	neighbor, parseErr := netip.ParseAddr(row.IP)
-	if err == nil && (parseErr != nil || neighbor.Zone() != "") {
+	if err == nil && !validDeviceIP(row.IP) {
 		return Device{}, ErrIdentityMismatch
 	}
 	return row, err

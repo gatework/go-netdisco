@@ -102,6 +102,11 @@ func portObject[T any](ctx context.Context, c *Client, ref PortRef, relation str
 	return get[T](ctx, c, apiPath(parts...), nil)
 }
 
+func validDeviceIP(value string) bool {
+	ip, err := netip.ParseAddr(value)
+	return err == nil && ip.Zone() == ""
+}
+
 func sameDevice(ip netip.Addr, value string) bool {
 	actual, err := netip.ParseAddr(value)
 	return err == nil && actual.Zone() == "" && actual.Unmap() == ip.Unmap()

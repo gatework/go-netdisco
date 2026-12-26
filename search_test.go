@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -369,5 +370,94 @@ func TestNodeCollectionPresence(t *testing.T) {
 				t.Errorf("field %s presence in %s", field, data)
 			}
 		}
+	}
+}
+
+func TestDeviceSearchValidatesPageBeforeYield(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, row string
+		limit     int
+		want      error
+	}{
+		{"missing IP", `{"name":"edge"}`, 3, netdisco.ErrIdentityMismatch},
+		{"malformed IP", `{"ip":"invalid"}`, 3, netdisco.ErrIdentityMismatch},
+		{"scoped IP", `{"ip":"fe80::1%en0"}`, 3, netdisco.ErrIdentityMismatch},
+		{"null row", `null`, 3, netdisco.ErrIdentityMismatch},
+		{"too many rows", `{"ip":"192.0.2.2"}`, 1, netdisco.ErrInvalidResponse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := `[{"ip":"192.0.2.1"},` + tc.row + `]`
+			c := transportClient(t, func(*http.Request) (*http.Response, error) {
+				return fixtureResponse(200, body), nil
+			})
+			opts := netdisco.DeviceSearchOptions{Page: &netdisco.PageOptions{Limit: tc.limit}}
+			rows, err := c.Devices.Search(t.Context(), opts)
+			if !errors.Is(err, tc.want) || rows != nil {
+				t.Errorf("Search returned %d rows, error %v", len(rows), err)
+			}
+			var failures int
+			for row, err := range c.Devices.All(t.Context(), opts) {
+				if !errors.Is(err, tc.want) || row.IP != "" {
+					t.Fatalf("All exposed a row from an invalid page, error %v", err)
+				}
+				failures++
+			}
+			if failures != 1 {
+				t.Fatalf("All yielded %d errors", failures)
+			}
+		})
+	}
+}
+
+func TestDeviceSearchDoesNotBroadenUnrepresentableFilters(t *testing.T) {
+	t.Parallel()
+	for name, opts := range map[string]netdisco.DeviceSearchOptions{
+		"invalid IP prefix":      {IP: "192.0.2.0/33"},
+		"fuzzy zero":             {Q: "0"},
+		"exact zero":             {Vendors: []string{"", "0"}},
+		"zero with other filter": {Name: "0", Models: []string{"access"}, MatchAll: new(true)},
+		"invalid MAC":            {MAC: "bad"},
+		"unspecified MAC":        {MAC: "00:00:00:00:00:00"},
+		"invalid layer":          {Layers: []string{"2", "8"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := transportClient(t, func(*http.Request) (*http.Response, error) {
+				t.Error("dropped filter reached transport")
+				return fixtureResponse(200, "[]"), nil
+			})
+			opts.Page = &netdisco.PageOptions{Limit: 2}
+			if _, err := c.Devices.Search(t.Context(), opts); !errors.Is(err, netdisco.ErrInvalidArgument) {
+				t.Errorf("Search: %v", err)
+			}
+			var failure error
+			for _, err := range c.Devices.All(t.Context(), opts) {
+				failure = err
+				break
+			}
+			if !errors.Is(failure, netdisco.ErrInvalidArgument) {
+				t.Errorf("All: %v", failure)
+			}
+		})
+	}
+}
+
+func TestDeviceSearchKeepsAliasAndRepeatedValues(t *testing.T) {
+	t.Parallel()
+	c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		if q.Get("ip") != "198.51.100.0/24" || !slices.Equal(q["vendor"], []string{"0", "lab"}) {
+			t.Errorf("filters changed: %v", q)
+		}
+		return fixtureResponse(200, `[{"ip":"192.0.2.1"}]`), nil
+	})
+	rows, err := c.Devices.Search(t.Context(), netdisco.DeviceSearchOptions{
+		IP: "198.51.100.0/24", Vendors: []string{"0", "lab"}, MatchAll: new(true),
+		MAC: "020000000001", Layers: []string{"2", "3"},
+	})
+	if err != nil || len(rows) != 1 || rows[0].IP != "192.0.2.1" {
+		t.Fatalf("interface prefix: %v", err)
 	}
 }

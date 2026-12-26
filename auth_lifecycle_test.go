@@ -173,3 +173,84 @@ func TestLogoutSupersedesInFlightLogin(t *testing.T) {
 		}
 	})
 }
+
+// Cancellation can be visible to the transport before a waiter has resumed
+// to unregister itself. Session publication must not depend on that ordering.
+func TestLoginCancellationAtResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		survivor bool
+	}{
+		{name: "all canceled"},
+		{name: "one still waiting", survivor: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				release := make(chan struct{})
+				want := "original"
+				if tc.survivor {
+					want = "renewed"
+				}
+				var logins atomic.Int32
+				c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != "/login" {
+						if r.Header.Get("Authorization") != "Bearer "+want || r.Header.Get("Cookie") != "session="+want {
+							t.Error("wrong session published after cancellation")
+						}
+						return fixtureResponse(200, "{}"), nil
+					}
+					key := "original"
+					if logins.Add(1) == 2 {
+						<-release
+						cancel()
+						key = "renewed"
+					}
+					resp := fixtureResponse(200, `{"api_key":"`+key+`"}`)
+					resp.Header.Add("Set-Cookie", "session="+key+"; Path=/")
+					return resp, nil
+				}, netdisco.WithCredentials("reader", "password"))
+				if _, err := c.Auth.Login(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				first := loginAsync(ctx, c)
+				synctest.Wait()
+				other := ctx
+				if tc.survivor {
+					other = t.Context()
+				}
+				second := loginAsync(other, c)
+				synctest.Wait()
+				close(release)
+				if err := <-first; !errors.Is(err, context.Canceled) || !errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+					t.Fatalf("canceled renewal: %v", err)
+				}
+				if err := <-second; tc.survivor && err != nil || !tc.survivor && !errors.Is(err, context.Canceled) {
+					t.Fatalf("second caller: %v", err)
+				}
+				synctest.Wait()
+				if _, err := c.Statistics(t.Context()); err != nil || logins.Load() != 2 {
+					t.Fatalf("read after renewal: %v, %d logins", err, logins.Load())
+				}
+			})
+		})
+	}
+}
+
+func TestLoginEncodingFailure(t *testing.T) {
+	t.Parallel()
+	c := transportClient(
+		t,
+		func(*http.Request) (*http.Response, error) {
+			t.Error("invalid login reached transport")
+			return fixtureResponse(500, "{}"), nil
+		},
+		netdisco.WithCredentials("reader", "password"),
+		netdisco.WithLoginOptions(netdisco.LoginOptions{TokenACL: "\xff"}),
+	)
+	_, err := c.Auth.Login(t.Context())
+	if !errors.Is(err, netdisco.ErrInvalidArgument) || errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+		t.Fatalf("login encoding: %v", err)
+	}
+}

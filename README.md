@@ -7,7 +7,7 @@ A Go client for [Netdisco 2.117002](https://github.com/netdisco/netdisco/tree/29
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.3.0
+go get github.com/gatework/go-netdisco@v0.3.1
 ```
 
 ```go

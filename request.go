@@ -150,8 +150,8 @@ func (c *Client) request(ctx context.Context, session *authSession, spec request
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("netdisco: request canceled: %w", err)
 	}
-	if spec.login != nil {
-		spec.login.dispatched.Store(true)
+	if spec.login != nil && !c.auth.beginLogin(spec.login) {
+		return 0, errors.New("netdisco: login superseded before dispatch")
 	}
 	resp, err := session.http.Do(req)
 	if err != nil {

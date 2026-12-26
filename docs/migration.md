@@ -1,5 +1,14 @@
 # Migrating go-netdisco
 
+## From v0.3.0 to v0.3.1
+
+No exported signatures change. Check saved device searches and HTTP fixtures.
+
+- A single `"0"` for a search field, including `Q` and `Vendors: []string{"0"}`, can turn a filtered page into an inventory listing. It now returns `ErrInvalidArgument`. Repeated exact values such as `Vendors: []string{"0", "lab"}` remain valid. To list all devices intentionally, use `Devices.All(ctx, netdisco.DeviceSearchOptions{})`.
+- Use an unscoped IP or CIDR prefix, a nonzero 48-bit MAC and layers 1 to 7. The returned management IP may differ from an alias used for the search.
+- Return a valid management IP on every device row and respect the page limit. A bad page returns `ErrInvalidResponse` before the caller receives any rows from it. Earlier pages may already have been consumed.
+- Include the switch address and requested VLAN in each `Nodes.InVLAN` row. Numeric comparison preserves text such as `"0100"`. Set `ActiveOnly: new(false)` for device or VLAN history. For port history use `Ports.Nodes` or `Ports.NodesWithAge`. Missing activity remains unknown.
+
 ## From v0.2.1 to v0.3.0
 
 The root import path, Go 1.27 minimum and `Reports.Run[T]` stay unchanged. Upgrade and test the patch line separately before moving callers to v0.3.0.

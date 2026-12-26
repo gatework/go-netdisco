@@ -270,3 +270,56 @@ func TestImportValidation(t *testing.T) {
 		t.Error("wrong number of imports")
 	}
 }
+
+func TestVLANNodeIdentity(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, vlan string
+		valid      bool
+	}{
+		{"padded", "0100", true}, {"wrong", "101", false}, {"missing", "", false},
+		{"not decimal", "0x64", false}, {"signed", "+100", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body := `[{"switch":"192.0.2.1","vlan":"100"},{"switch":"192.0.2.2","vlan":"` + tc.vlan + `"}]`
+			c := transportClient(t, func(*http.Request) (*http.Response, error) {
+				return fixtureResponse(200, body), nil
+			})
+			rows, err := c.Nodes.InVLAN(t.Context(), 100, netdisco.NodeListOptions{})
+			if tc.valid {
+				if err != nil || len(rows) != 2 || rows[1].VLAN != tc.vlan {
+					t.Fatal("lost VLAN spelling", err)
+				}
+			} else if !errors.Is(err, netdisco.ErrIdentityMismatch) || rows != nil {
+				t.Fatalf("returned %d rows with mismatched VLAN, error %v", len(rows), err)
+			}
+		})
+	}
+}
+
+func TestActiveNodeRelations(t *testing.T) {
+	t.Parallel()
+	ref := mustPort(t, "192.0.2.1", "Gi1")
+	const body = `[{"switch":"192.0.2.1","port":"Gi1","vlan":"100","active":false}]`
+	c := transportClient(t, func(*http.Request) (*http.Response, error) {
+		return fixtureResponse(200, body), nil
+	})
+	ctx := t.Context()
+	if rows, err := c.Nodes.InVLAN(ctx, 100, netdisco.NodeListOptions{}); rows != nil || !errors.Is(err, netdisco.ErrInvalidResponse) {
+		t.Errorf("default VLAN list: %v", err)
+	}
+	if rows, err := c.Nodes.OnDevice(ctx, ref.Device(), netdisco.DeviceNodesOptions{ActiveOnly: new(true)}); rows != nil || !errors.Is(err, netdisco.ErrInvalidResponse) {
+		t.Errorf("active device list: %v", err)
+	}
+	if rows, err := c.Ports.ActiveNodes(ctx, ref); rows != nil || !errors.Is(err, netdisco.ErrInvalidResponse) {
+		t.Errorf("active port list: %v", err)
+	}
+	if rows, err := c.Ports.ActiveNodesWithAge(ctx, ref); rows != nil || !errors.Is(err, netdisco.ErrInvalidResponse) {
+		t.Errorf("active port list with age: %v", err)
+	}
+	rows, err := c.Nodes.InVLAN(ctx, 100, netdisco.NodeListOptions{ActiveOnly: new(false)})
+	if err != nil || len(rows) != 1 || rows[0].Active == nil || *rows[0].Active {
+		t.Fatalf("history: %v", err)
+	}
+}

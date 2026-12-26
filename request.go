@@ -57,6 +57,11 @@ func execute[T any](ctx context.Context, c *Client, spec requestSpec, body any) 
 	if err := c.dataRequest(ctx, spec, &result); err != nil {
 		return zero, err
 	}
+	// Decoding buffered data (including custom report rows) can outlast
+	// the deadline. A confirmed write still needs its acknowledgement.
+	if err := ctx.Err(); err != nil && !spec.mutates() {
+		return zero, fmt.Errorf("netdisco: read canceled: %w", err)
+	}
 	if result == nil {
 		if spec.allowNull {
 			return zero, nil
@@ -101,10 +106,14 @@ func (c *Client) dataRequest(ctx context.Context, spec requestSpec, out any) err
 	return err
 }
 
-// Only call failure after handing the operation to the HTTP client. Logout
-// changes remote state even though Netdisco exposes it as a GET.
+// Logout changes remote state even though Netdisco exposes it as a GET.
+func (spec requestSpec) mutates() bool {
+	return spec.method != http.MethodGet || spec.path == "/logout"
+}
+
+// Only call failure after handing the operation to the HTTP client.
 func (spec requestSpec) failure(err error) error {
-	if spec.method != http.MethodGet || spec.path == "/logout" {
+	if spec.mutates() {
 		return unconfirmed(err)
 	}
 	return err

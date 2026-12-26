@@ -73,6 +73,19 @@ func (a *Auth) Logout(ctx context.Context) error {
 	// Send the current cookies without letting a failed logout overwrite them.
 	outgoing := *current
 	outgoing.http.Jar = readOnlyJar{current.http.Jar}
+	// A reused HTTP/1 connection can cause net/http to replay a GET if the
+	// server closes it before replying. Logout changes state, so give it a
+	// fresh pool without disturbing other users of the original transport.
+	transport := outgoing.http.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	if base, ok := transport.(*http.Transport); ok {
+		once := base.Clone()
+		once.DisableKeepAlives = true
+		outgoing.http.Transport = once
+		defer once.CloseIdleConnections()
+	}
 	spec := requestSpec{method: http.MethodGet, path: "/logout"}
 	var ack emptyAck
 	if _, err := c.request(ctx, &outgoing, spec, &ack); err != nil {

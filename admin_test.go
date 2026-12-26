@@ -2,11 +2,13 @@ package netdisco_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -158,7 +160,7 @@ func TestUsersTokenACLAndRevocation(t *testing.T) {
 			if string(body["username"]) != `"operator"` || string(body["revoke"]) != "true" {
 				t.Errorf("revocation body = %s", body)
 			}
-			_, _ = fmt.Fprint(w, `{"revoked":true}`)
+			_, _ = fmt.Fprint(w, `{"username":"operator","revoked":true}`)
 			return
 		}
 		_, _ = fmt.Fprint(w, `{"api_key":"issued","username":"operator","permanent":false,"token_acl":""}`)
@@ -177,5 +179,52 @@ func TestUsersTokenACLAndRevocation(t *testing.T) {
 	}
 	if err := c.Users.RevokeToken(t.Context(), "operator"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTokenAcknowledgementRequiresRequestedUsername(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, response string }{
+		{"missing", ""},
+		{"null", `,"username":null`},
+		{"empty", `,"username":""`},
+		{"wrong", `,"username":"private-other"`},
+		{"case mismatch", `,"username":"Private-User"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const username = "private-user"
+			var calls atomic.Int32
+			c := transportClient(t, func(_ *http.Request) (*http.Response, error) {
+				if calls.Add(1) == 1 {
+					return fixtureResponse(200, `{"api_key":"private-key"`+tc.response+`}`), nil
+				}
+				return fixtureResponse(200, `{"revoked":true`+tc.response+`}`), nil
+			})
+			grant, issueErr := c.Users.IssueToken(t.Context(), netdisco.TokenRequest{Username: username})
+			if grant != (netdisco.Token{}) {
+				t.Error("returned an unconfirmed token")
+			}
+			revokeErr := c.Users.RevokeToken(t.Context(), username)
+			for _, err := range []error{issueErr, revokeErr} {
+				if !errors.Is(err, netdisco.ErrWriteUnconfirmed) || strings.Contains(strings.ToLower(err.Error()), "private") {
+					t.Error("expected a redacted unconfirmed write")
+				}
+			}
+			if calls.Load() != 2 {
+				t.Error("unconfirmed token operation was replayed")
+			}
+		})
+	}
+}
+
+func TestRevokeTokenNegativeAcknowledgement(t *testing.T) {
+	t.Parallel()
+	c := transportClient(t, func(_ *http.Request) (*http.Response, error) {
+		return fixtureResponse(200, `{"revoked":false}`), nil
+	})
+	err := c.Users.RevokeToken(t.Context(), "operator")
+	if err == nil || errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+		t.Fatalf("explicit negative acknowledgement: %v", err)
 	}
 }

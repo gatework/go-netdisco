@@ -46,6 +46,16 @@ func TestNew(t *testing.T) {
 		{name: "invalid scheme", url: "ftp://example.test"},
 		{name: "embedded credentials", url: "https://user:secret@example.test"},
 		{name: "query", url: "https://example.test?key=secret"},
+		{name: "api route", url: "https://example.test/api/v1"},
+		{name: "mounted api route", url: "https://example.test/netdisco/api/v1/"},
+		{name: "escaped api route", url: "https://example.test/netdisco/api%2Fv1"},
+		{name: "tenant route", url: "https://example.test/t/lab"},
+		{name: "mounted tenant route", url: "https://example.test/netdisco/t/lab/"},
+		{name: "escaped tenant route", url: "https://example.test/netdisco/%74/tenant%20one/"},
+		{name: "normalized tenant route", url: "https://example.test/t//lab/ignored/.."},
+		{name: "duplicate tenant selection", url: "https://example.test/t/lab", opts: []netdisco.Option{
+			netdisco.WithTenant("other"), netdisco.WithTenantBodyWrites(),
+		}},
 		{name: "nil option", url: "https://example.test", opts: []netdisco.Option{nil}},
 		{name: "ambiguous authentication", url: "https://example.test", opts: []netdisco.Option{
 			netdisco.WithAPIKey("token"), netdisco.WithCredentials("name", "password"),
@@ -61,6 +71,16 @@ func TestNew(t *testing.T) {
 			if _, err := netdisco.New(tc.url, tc.opts...); err == nil {
 				t.Fatal("expected configuration error")
 			}
+		})
+	}
+}
+
+func TestNewAcceptsProxyPrefixes(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range []string{"/", "/api", "/api/v10", "/lab/t", "/tenant/one", "/mount%20one"} {
+		t.Run(prefix, func(t *testing.T) {
+			t.Parallel()
+			newClient(t, "https://example.test"+prefix)
 		})
 	}
 }

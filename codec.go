@@ -161,6 +161,9 @@ func (r *responseReader) Read(p []byte) (int, error) {
 		var b [1]byte
 		n, err := r.reader.Read(b[:])
 		if n > 0 {
+			if err != nil && !errors.Is(err, io.EOF) {
+				return 0, errors.Join(ErrResponseTooLarge, err)
+			}
 			return 0, ErrResponseTooLarge
 		}
 		return 0, err

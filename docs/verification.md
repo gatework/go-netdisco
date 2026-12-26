@@ -1,5 +1,9 @@
 # Verification records
 
+## 2026-12-25 · v0.2.1 release checks
+
+Compared package export data against v0.2.0 with `apidiff -incompatible`. No incompatible declarations were reported. The patch passed `make check` with Go 1.27.5, unit tests with Go 1.27.0 and all 79 default operations in the disposable Netdisco fixture. No live devices were used. See [migration notes](migration.md) for changes to failure handling and connection reuse.
+
 ## 2026-12-25 · v0.2.0 release checks
 
 Local checks were run against the working tree based on `c0ce530`. The [review](review.md) records the behavior changes and paired benchmark results. The [migration table](migration.md) covers the public API.

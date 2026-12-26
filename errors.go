@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// ErrResponseTooLarge indicates that WithResponseLimit was exceeded.
+// ErrResponseTooLarge indicates that a successful response exceeded
+// WithResponseLimit or an HTTP error body exceeded the fixed 4 KiB limit.
 var ErrResponseTooLarge = errors.New("netdisco: response exceeds size limit")
 
 // Transport and decoder errors can include full URLs or data. Preserve the
@@ -24,6 +25,8 @@ func (e *requestError) Unwrap() error { return e.cause }
 // HTTPError carries an unsuccessful status and bounded server message.
 // Path excludes query values. Transport/body-read causes remain inspectable.
 // Message can contain echoed query values and is omitted from Error.
+//
+//nolint:recvcheck // Redact both values and pointers without making HTTPError values implement error.
 type HTTPError struct {
 	Method     string
 	Path       string
@@ -39,11 +42,10 @@ func (e *HTTPError) Unwrap() error { return e.cause }
 
 func responseError(resp *http.Response, method, path string) error {
 	const messageLimit = 4096
-	data, err := io.ReadAll(io.LimitReader(resp.Body, messageLimit+1))
+	// Authentication recovery requires a complete rejection. A bounded
+	// prefix alone cannot establish that the error body reached EOF.
+	data, err := io.ReadAll(&responseReader{reader: resp.Body, remaining: messageLimit})
 	failure := &HTTPError{Method: method, Path: path, StatusCode: resp.StatusCode, cause: err}
-	if len(data) > messageLimit {
-		data = data[:messageLimit]
-	}
 	var payload struct {
 		Error string `json:"error"`
 	}

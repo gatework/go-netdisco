@@ -42,6 +42,7 @@ func (u *Users) List(ctx context.Context) ([]User, error) {
 }
 
 // IssueToken returns the actual grant, which may differ from Permanent requested.
+// The server must confirm the requested username before the token is returned.
 func (u *Users) IssueToken(ctx context.Context, request TokenRequest) (Token, error) {
 	if strings.TrimSpace(request.Username) == "" {
 		return Token{}, errors.New("netdisco: username is required")
@@ -53,11 +54,14 @@ func (u *Users) IssueToken(ctx context.Context, request TokenRequest) (Token, er
 	if err := validateAPIKey(grant.APIKey); err != nil {
 		return Token{}, unconfirmed(err)
 	}
+	if grant.Username != request.Username {
+		return Token{}, unconfirmed(errors.New("netdisco: token grant did not confirm the requested username"))
+	}
 	return grant.Token, nil
 }
 
 // RevokeToken explicitly revokes a user's token in the default authentication
-// database. It requires api_admin and differs from cookie-backed Auth.Logout.
+// database. It requires api_admin and confirmation of the requested username.
 func (u *Users) RevokeToken(ctx context.Context, username string) error {
 	if strings.TrimSpace(username) == "" {
 		return errors.New("netdisco: username is required")
@@ -67,8 +71,9 @@ func (u *Users) RevokeToken(ctx context.Context, username string) error {
 		Revoke   bool   `json:"revoke"`
 	}{Username: username, Revoke: true}
 	result, err := send[struct {
-		Error   *rejection `json:"error"`
-		Revoked *bool      `json:"revoked"`
+		Error    *rejection `json:"error"`
+		Revoked  *bool      `json:"revoked"`
+		Username string     `json:"username"`
 	}](
 		ctx, u.owner(), http.MethodPost, apiPath("user"), nil, request,
 	)
@@ -80,6 +85,9 @@ func (u *Users) RevokeToken(ctx context.Context, username string) error {
 	}
 	if !*result.Revoked {
 		return errors.New("netdisco: token revocation was not confirmed")
+	}
+	if result.Username != username {
+		return unconfirmed(errors.New("netdisco: token revocation did not confirm the requested username"))
 	}
 	return nil
 }

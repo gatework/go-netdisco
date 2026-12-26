@@ -3,6 +3,7 @@
 package netdisco_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,15 +35,17 @@ func TestIntegration(t *testing.T) {
 		t.Fatal("integration URL must be the disposable localhost fixture")
 	}
 	coverage := newIntegrationCoverage(t)
-	newClient := func(opts ...netdisco.Option) *netdisco.Client {
-		opts = append(opts, netdisco.WithHTTPClient(&http.Client{Transport: coverage}), netdisco.WithTimeout(10*time.Second))
+	newClient := func(transport http.RoundTripper, opts ...netdisco.Option) *netdisco.Client {
+		opts = append(opts, netdisco.WithHTTPClient(&http.Client{Transport: transport}), netdisco.WithTimeout(10*time.Second))
 		client, err := netdisco.New(base, opts...)
 		integrationOK(t, err)
 		t.Cleanup(client.CloseIdleConnections)
 		return client
 	}
-	admin := newClient(netdisco.WithAPIKey("integration-admin-token"))
-	reader := newClient(netdisco.WithAPIKey("integration-reader-token"))
+	// Only record explicit default API calls. Tenant bootstrap probes and
+	// implicit logins must never satisfy a missing public operation.
+	admin := newClient(coverage, netdisco.WithAPIKey("integration-admin-token"))
+	reader := newClient(coverage, netdisco.WithAPIKey("integration-reader-token"))
 	ctx := t.Context()
 	const ip = "192.0.2.10"
 	const port = "Gi1/0/1"
@@ -51,14 +55,14 @@ func TestIntegration(t *testing.T) {
 	uplink := mustPort(t, ip, "Gi1/0/2")
 
 	t.Run("authentication_and_authorization", func(t *testing.T) {
-		invalid := newClient(netdisco.WithAPIKey("invalid-fixture-token"))
+		invalid := newClient(coverage.transport, netdisco.WithAPIKey("invalid-fixture-token"))
 		_, err := invalid.Devices.Get(ctx, addr)
 		integrationStatus(t, err, http.StatusUnauthorized)
 		_, err = reader.Users.List(ctx)
 		integrationStatus(t, err, http.StatusForbidden)
 		err = reader.Queue.Submit(ctx, []netdisco.JobSpec{{Action: "discover", Device: ip}})
 		integrationStatus(t, err, http.StatusForbidden)
-		login := newClient(netdisco.WithCredentials("integration-login", "integration-password"))
+		login := newClient(coverage, netdisco.WithCredentials("integration-login", "integration-password"))
 		token, err := login.Auth.Login(ctx)
 		integrationOK(t, err)
 		if token.APIKey == "" || token.Permanent {
@@ -70,12 +74,12 @@ func TestIntegration(t *testing.T) {
 		// Upstream can return 200 without revoking, even with a cookie after
 		// preceding denied requests. Administrative revocation is the guarantee.
 		integrationOK(t, admin.Users.RevokeToken(ctx, "integration-login"))
-		oldToken := newClient(netdisco.WithAPIKey(token.APIKey))
+		oldToken := newClient(coverage.transport, netdisco.WithAPIKey(token.APIKey))
 		_, err = oldToken.Devices.Get(ctx, addr)
 		integrationStatus(t, err, http.StatusUnauthorized)
 
 		// Netdisco's token-only logout does not revoke a token without a cookie.
-		tokenOnly := newClient(netdisco.WithAPIKey("integration-reader-token"))
+		tokenOnly := newClient(coverage.transport, netdisco.WithAPIKey("integration-reader-token"))
 		integrationOK(t, tokenOnly.Auth.Logout(ctx))
 		_, err = reader.Devices.Get(ctx, addr)
 		integrationOK(t, err)
@@ -86,7 +90,7 @@ func TestIntegration(t *testing.T) {
 			netdisco.WithAPIKey("integration-reader-token"),
 			netdisco.WithCredentials("integration-login", "integration-password"),
 		} {
-			tenant := newClient(auth, netdisco.WithTenant("lab"))
+			tenant := newClient(coverage.transport, auth, netdisco.WithTenant("lab"))
 			device, err := tenant.Devices.Get(ctx, addr)
 			integrationOK(t, err)
 			if device.Name == nil || *device.Name != "tenant-switch" {
@@ -108,58 +112,98 @@ func TestIntegration(t *testing.T) {
 		if device.PoE == nil || device.PoE.PowerCommitted == nil || *device.PoE.PowerCommitted != 15.4 {
 			t.Fatalf("PoE decimal aggregate was lost: %+v", device.PoE)
 		}
-		calls := []struct {
-			name string
-			run  func() error
-		}{
-			{"device IPs", func() error { return integrationRows(reader.Devices.IPs(ctx, addr)) }},
-			{"device VLANs", func() error { return integrationRows(reader.Devices.VLANs(ctx, addr)) }},
-			{"device ports", func() error { return integrationRows(reader.Devices.Ports(ctx, addr)) }},
-			{"device modules", func() error { return integrationRows(reader.Devices.Modules(ctx, addr)) }},
-			{"device port VLANs", func() error { return integrationRows(reader.Devices.PortVLANs(ctx, addr)) }},
-			{"device wireless ports", func() error { return integrationRows(reader.Devices.WirelessPorts(ctx, addr)) }},
-			{"device SSIDs", func() error { return integrationRows(reader.Devices.SSIDs(ctx, addr)) }},
-			{"device powered ports", func() error { return integrationRows(reader.Devices.PoweredPorts(ctx, addr)) }},
-			{"device power modules", func() error { return integrationRows(reader.Devices.PowerModules(ctx, addr)) }},
-			{"device neighbors", func() error {
-				return integrationResponse(reader.Devices.Neighbors(ctx, addr, netdisco.NeighborOptions{}))
-			}},
-			{"port", func() error { return integrationResponse(reader.Ports.Get(ctx, ref)) }},
-			{"port nodes", func() error { return integrationRows(reader.Ports.Nodes(ctx, ref)) }},
-			{"port active nodes", func() error { return integrationRows(reader.Ports.ActiveNodes(ctx, ref)) }},
-			{"port nodes with age", func() error { return integrationRows(reader.Ports.NodesWithAge(ctx, ref)) }},
-			{"port active nodes with age", func() error { return integrationRows(reader.Ports.ActiveNodesWithAge(ctx, ref)) }},
-			{"port VLANs", func() error { return integrationRows(reader.Ports.VLANs(ctx, ref)) }},
-			{"port VLAN associations", func() error { return integrationRows(reader.Ports.PortVLANs(ctx, ref)) }},
-			{"port logs", func() error { return integrationRows(reader.Ports.Logs(ctx, ref)) }},
-			{"port SSIDs", func() error { return integrationRows(reader.Ports.SSIDs(ctx, radio)) }},
-			{"port power", func() error { return integrationResponse(reader.Ports.Power(ctx, ref)) }},
-			{"port properties", func() error {
-				props, err := reader.Ports.Properties(ctx, ref)
-				if err == nil && (props.RawSpeed == nil || *props.RawSpeed != 1_000_000_000) {
-					return fmt.Errorf("unexpected raw speed: %+v", props.RawSpeed)
-				}
-				return err
-			}},
-			{"port wireless", func() error { return integrationResponse(reader.Ports.Wireless(ctx, radio)) }},
-			{"port aggregate master", func() error { return integrationResponse(reader.Ports.AggregateMaster(ctx, ref)) }},
-			{"port neighbor", func() error { return integrationResponse(reader.Ports.Neighbor(ctx, uplink)) }},
-			{"port last node", func() error { return integrationResponse(reader.Ports.LastNode(ctx, ref)) }},
+		d, p := reader.Devices, reader.Ports
+		integrationRows(t, "device IPs", bindIntegration(d.IPs, addr), func(row netdisco.DeviceIP) bool {
+			return row.IP == ip && row.Alias == "10.89.50.1" && row.DNS == nil
+		})
+		vlan := func(row netdisco.DeviceVLAN) bool {
+			return row.IP == ip && row.VLAN == 100 && isValue(row.Description, "fixture-vlan")
 		}
-		for _, call := range calls {
-			t.Run(call.name, func(t *testing.T) { integrationOK(t, call.run()) })
+		membership := func(row netdisco.DevicePortVLAN) bool {
+			return row.IP == ip && row.Port == port && row.VLAN == 100 && row.Native && !row.EgressTag
 		}
+		access := func(row netdisco.DevicePort) bool {
+			return row.IP == ip && row.Port == port && isValue(row.PVID, 100) && isValue(row.VLAN, "100")
+		}
+		ssid := func(row netdisco.DevicePortSSID) bool {
+			return row.IP == ip && row.Port == radio.Name() && isValue(row.SSID, "fixture-wifi") && isValue(row.Broadcast, true)
+		}
+		wireless := func(row netdisco.DevicePortWireless) bool {
+			return row.IP == ip && row.Port == radio.Name() && isValue(row.Channel, 36) && isValue(row.Power, 12)
+		}
+		power := func(row netdisco.DevicePortPower) bool {
+			return row.IP == ip && row.Port == port && isValue(row.Module, 1) && isValue(row.Power, 5000)
+		}
+		integrationRows(t, "device VLANs", bindIntegration(d.VLANs, addr), vlan)
+		integrationRows(t, "device ports", bindIntegration(d.Ports, addr), access)
+		integrationRows(t, "device modules", bindIntegration(d.Modules, addr), func(row netdisco.DeviceModule) bool {
+			return row.IP == ip && row.Index == 1 && isValue(row.Name, "fixture-module") && isValue(row.FRU, true)
+		})
+		integrationRows(t, "device port VLANs", bindIntegration(d.PortVLANs, addr), membership)
+		integrationRows(t, "device wireless ports", bindIntegration(d.WirelessPorts, addr), wireless)
+		integrationRows(t, "device SSIDs", bindIntegration(d.SSIDs, addr), ssid)
+		integrationRows(t, "device powered ports", bindIntegration(d.PoweredPorts, addr), power)
+		integrationRows(t, "device power modules", bindIntegration(d.PowerModules, addr), func(row netdisco.DevicePowerModule) bool {
+			return row.IP == ip && row.Module == 1 && isValue(row.Power, 60000)
+		})
+		neighbors, err := d.Neighbors(ctx, addr, netdisco.NeighborOptions{})
+		integrationOK(t, err)
+		if !isValue(neighbors.CenterNode, ip) || len(neighbors.Data.Nodes) != 2 ||
+			!slices.ContainsFunc(neighbors.Data.Links, func(link netdisco.NeighborMapLink) bool {
+				return (link.FromID == ip && link.ToID == "192.0.2.11") || (link.ToID == ip && link.FromID == "192.0.2.11")
+			}) {
+			t.Fatalf("missing fixture neighbor link: %+v", neighbors)
+		}
+		integrationResult(t, "port", bindIntegration(p.Get, ref), access)
+		integrationResult(t, "port nodes", bindIntegration(p.Nodes, ref), func(rows []netdisco.Node) bool {
+			return len(rows) == 3 && slices.ContainsFunc(rows, func(row netdisco.Node) bool {
+				return row.MAC == "02:00:00:00:00:02" && isValue(row.Active, false)
+			})
+		})
+		integrationResult(t, "port active nodes", bindIntegration(p.ActiveNodes, ref), func(rows []netdisco.Node) bool {
+			return len(rows) == 2 && !slices.ContainsFunc(rows, func(row netdisco.Node) bool {
+				return !isValue(row.Active, true) || row.Port != port
+			})
+		})
+		integrationRows(t, "port nodes with age", bindIntegration(p.NodesWithAge, ref), func(row netdisco.NodeWithAge) bool {
+			return row.MAC == "02:00:00:00:00:02" && row.TimeLastAge != nil && isValue(row.Active, false)
+		})
+		integrationRows(t, "port active nodes with age", bindIntegration(p.ActiveNodesWithAge, ref), func(row netdisco.NodeWithAge) bool {
+			return row.MAC == "02:00:00:00:00:01" && row.TimeLastAge != nil && isValue(row.Active, true)
+		})
+		integrationRows(t, "port VLANs", bindIntegration(p.VLANs, ref), vlan)
+		integrationRows(t, "port VLAN associations", bindIntegration(p.PortVLANs, ref), membership)
+		integrationRows(t, "port logs", bindIntegration(p.Logs, ref), func(row netdisco.DevicePortLog) bool {
+			return row.ID == 1 && isValue(row.Port, port) && isValue(row.Action, "portcontrol")
+		})
+		integrationRows(t, "port SSIDs", bindIntegration(p.SSIDs, radio), ssid)
+		integrationResult(t, "port power", bindIntegration(p.Power, ref), power)
+		integrationResult(t, "port properties", bindIntegration(p.Properties, ref), func(row netdisco.DevicePortProperties) bool {
+			return isValue(row.RawSpeed, 1_000_000_000) && isValue(row.RemoteDNS, "endpoint.invalid")
+		})
+		integrationResult(t, "port wireless", bindIntegration(p.Wireless, radio), wireless)
+		integrationResult(t, "port aggregate master", bindIntegration(p.AggregateMaster, ref), func(row netdisco.DevicePort) bool {
+			return row.IP == ip && row.Port == "Port-channel1" && row.IsMaster
+		})
+		integrationResult(t, "port neighbor", bindIntegration(p.Neighbor, uplink), func(row netdisco.Device) bool {
+			return row.IP == "192.0.2.11" && isValue(row.Name, "switch-b")
+		})
+		integrationResult(t, "port last node", bindIntegration(p.LastNode, ref), func(row netdisco.LastNode) bool {
+			return row.Switch == ip && row.Port == port && isValue(row.OUI, "02:00:00") && row.TimeLast != nil
+		})
 		active := false
 		include := []netdisco.NodeInclude{netdisco.NodeIncludeIPs, netdisco.NodeIncludeWireless, netdisco.NodeIncludeNetBIOS, netdisco.NodeIncludeManufacturer}
-		nodes, err := reader.Nodes.OnDevice(ctx, addr, netdisco.DeviceNodesOptions{ActiveOnly: &active, Include: include})
+		nodes, err := reader.Nodes.OnDevice(ctx, addr, netdisco.DeviceNodesOptions{ActiveOnly: &active, Include: include, PortContext: new(true)})
 		integrationOK(t, err)
-		if len(nodes) != 3 {
-			t.Fatalf("all sightings = %d, want 3 including inactive", len(nodes))
+		if len(nodes) != 4 {
+			t.Fatalf("all sightings = %d, want 4 including inactive", len(nodes))
 		}
 		foundRelations := false
 		for _, node := range nodes {
 			if node.MAC == "02:00:00:00:00:01" {
-				foundRelations = len(node.IPs) == 1 && len(node.Wireless) == 1 && node.NetBIOS != nil
+				foundRelations = len(node.IPs) == 1 && len(node.Wireless) == 1 && node.NetBIOS != nil &&
+					node.Manufacturer != nil && isValue(node.Manufacturer.Company, "Synthetic Devices") &&
+					isValue(node.PortSlaveOf, "Port-channel1") && isValue(node.PortMACCount, 2)
 			}
 		}
 		if !foundRelations {
@@ -167,8 +211,8 @@ func TestIntegration(t *testing.T) {
 		}
 		vlanNodes, err := reader.Nodes.InVLAN(ctx, 100, netdisco.NodeListOptions{})
 		integrationOK(t, err)
-		if len(vlanNodes) != 2 {
-			t.Fatalf("active VLAN sightings = %d, want 2", len(vlanNodes))
+		if len(vlanNodes) != 3 {
+			t.Fatalf("active VLAN sightings = %d, want 3", len(vlanNodes))
 		}
 		_, err = reader.Ports.Power(ctx, radio)
 		integrationStatus(t, err, http.StatusNotFound)
@@ -180,19 +224,48 @@ func TestIntegration(t *testing.T) {
 		if len(devices) != 2 {
 			t.Fatalf("devices = %d, want 2", len(devices))
 		}
-		count := 0
-		for _, err := range reader.Devices.All(ctx, netdisco.DeviceSearchOptions{Q: "switch", Page: &netdisco.PageOptions{Limit: 1}}) {
+		var visited []string
+		for device, err := range reader.Devices.All(ctx, netdisco.DeviceSearchOptions{
+			Q: "switch", Page: &netdisco.PageOptions{Limit: 1},
+		}) {
 			integrationOK(t, err)
-			count++
-			if count > 2 {
+			visited = append(visited, device.IP)
+			if len(visited) > 2 {
 				t.Fatal("device iterator did not advance")
 			}
 		}
-		if count != 2 {
-			t.Fatalf("iterator visited %d devices, want 2", count)
+		slices.Sort(visited)
+		if !slices.Equal(visited, []string{ip, "192.0.2.11"}) {
+			t.Fatalf("iterator visited %v, want both switches once", visited)
 		}
-		integrationOK(t, integrationRows(reader.Ports.Search(ctx, netdisco.PortSearchOptions{Q: "100"})))
-		integrationOK(t, integrationRows(reader.VLANs.Search(ctx, netdisco.VLANSearchOptions{Q: "100"})))
+		for _, tc := range []struct {
+			name    string
+			options netdisco.PortSearchOptions
+			vlan    bool
+		}{
+			{"vlan", netdisco.PortSearchOptions{Q: "100", Ethernet: new(true)}, true},
+			{"name", netdisco.PortSearchOptions{Q: "fixture-port"}, false},
+			{"partial_description", netdisco.PortSearchOptions{Q: "circuit", Description: new(true), Partial: new(true)}, false},
+			{"mac", netdisco.PortSearchOptions{Q: "02:00:00:00:10:01"}, false},
+		} {
+			integrationRows(t, tc.name, bindIntegration(reader.Ports.Search, tc.options), func(row netdisco.PortSearchResult) bool {
+				if row.IP != ip || row.Port != port || row.Device == nil || !isValue(row.Device.Name, "switch-a") {
+					return false
+				}
+				if tc.vlan {
+					return row.PortVLANs != nil && row.PortVLANs.VLAN == 100 && row.VLANAggregate == nil
+				}
+				return row.PortVLANs == nil && isValue(row.VLANAggregate, "100") &&
+					row.Properties != nil && isValue(row.Properties.RemoteDNS, "endpoint.invalid")
+			})
+		}
+		for _, q := range []string{"100", "fixture-vlan"} {
+			integrationRows(t, "vlan_"+q, bindIntegration(reader.VLANs.Search, netdisco.VLANSearchOptions{Q: q}),
+				func(row netdisco.VLANSearchResult) bool {
+					return row.IP == ip && row.VLANs != nil && row.VLANs.VLAN == 100 &&
+						isValue(row.VLANs.Description, "fixture-vlan") && isValue(row.PortCount, 4)
+				})
+		}
 		mac, err := reader.Nodes.Search(ctx, netdisco.NodeSearchOptions{Q: "02:00:00:00:00:01"})
 		integrationOK(t, err)
 		if rows, ok := mac.ByMAC(); !ok || len(rows.IPs) != 1 || len(rows.NetBIOS) != 1 {
@@ -214,80 +287,149 @@ func TestIntegration(t *testing.T) {
 
 	t.Run("all_default_reports_and_custom_query", func(t *testing.T) {
 		r := reader.Reports
-		calls := []struct {
-			name string
-			run  func() error
-		}{
-			{"DeviceAddressesWithoutDNS", func() error { return integrationResponse(r.DeviceAddressesWithoutDNS(ctx)) }},
-			{"DevicesByLocation", func() error { return integrationRows(r.DevicesByLocation(ctx)) }},
-			{"DeviceDNSMismatches", func() error { return integrationResponse(r.DeviceDNSMismatches(ctx)) }},
-			{"DevicePoEStatus", func() error {
-				rows, err := r.DevicePoEStatus(ctx)
-				if err == nil && (len(rows) != 1 || rows[0].IP != ip || rows[0].Power == nil || *rows[0].Power != 60000) {
-					return fmt.Errorf("unexpected PoE rows: %+v", rows)
-				}
-				return err
-			}},
-			{"PortUtilization", func() error { return integrationRows(r.PortUtilization(ctx, nil)) }},
-			{"IPInventory", func() error {
-				rows, err := r.IPInventory(ctx, &netdisco.IPInventoryOptions{Subnet: "198.51.100.0/24"})
-				if err == nil && !slices.ContainsFunc(rows, func(row netdisco.IPInventoryRow) bool {
-					return row.IP == "198.51.100.1" && row.MAC != nil && *row.MAC == "02:00:00:00:00:01" && row.Active != nil && *row.Active
-				}) {
-					return fmt.Errorf("missing active IP binding: %+v", rows)
-				}
-				return err
-			}},
-			{"SubnetUtilization", func() error { return integrationResponse(r.SubnetUtilization(ctx, nil)) }},
-			{"NodesWithMultipleIPs", func() error { return integrationResponse(r.NodesWithMultipleIPs(ctx)) }},
-			{"DiscoveredNodes", func() error { return integrationResponse(r.DiscoveredNodes(ctx, nil)) }},
-			{"DuplexMismatches", func() error { return integrationResponse(r.DuplexMismatches(ctx)) }},
-			{"HalfDuplexPorts", func() error { return integrationRows(r.HalfDuplexPorts(ctx)) }},
-			{"AdministrativelyDownPorts", func() error { return integrationResponse(r.AdministrativelyDownPorts(ctx)) }},
-			{"BlockingPorts", func() error { return integrationResponse(r.BlockingPorts(ctx)) }},
-			{"PortsWithMultipleNodes", func() error { return integrationResponse(r.PortsWithMultipleNodes(ctx, nil)) }},
-			{"SSIDSummary", func() error { return integrationRows(r.SSIDSummary(ctx)) }},
-			{"SSIDPorts", func() error {
-				rows, err := r.SSIDPorts(ctx, "fixture-wifi")
-				if err == nil && (len(rows) != 1 || rows[0].Port == nil || rows[0].Port.Port != "Radio0" || rows[0].Device == nil || rows[0].Device.Name == nil || *rows[0].Device.Name != "switch-a") {
-					return fmt.Errorf("unexpected SSID join: %+v", rows)
-				}
-				return err
-			}},
-			{"VLANMismatches", func() error { return integrationResponse(r.VLANMismatches(ctx)) }},
-			{"VLANInventory", func() error {
-				// Only switch-a has port memberships for VLAN 100.
-				rows, err := r.VLANInventory(ctx)
-				if err == nil && (len(rows) != 1 || rows[0].VLAN != 100 || rows[0].DeviceCount != 1 || rows[0].PortCount != 4) {
-					return fmt.Errorf("unexpected VLAN counts: %+v", rows)
-				}
-				return err
-			}},
-			{"VLANMultipleNames", func() error { return integrationResponse(r.VLANMultipleNames(ctx)) }},
-			{"APChannelDistribution", func() error { return integrationRows(r.APChannelDistribution(ctx)) }},
-			{"APClients", func() error { return integrationRows(r.APClients(ctx)) }},
-			{"APRadioChannelPower", func() error { return integrationRows(r.APRadioChannelPower(ctx)) }},
-			{"SSIDInventory", func() error { return integrationRows(r.SSIDInventory(ctx)) }},
-			{"DevicesMissingModelOrOS", func() error { return integrationRows(r.DevicesMissingModelOrOS(ctx)) }},
-			{"DeviceInventory", func() error { return integrationRows(r.DeviceInventory(ctx)) }},
-			{"DevicesWithMultipleAddresses", func() error { return integrationResponse(r.DevicesWithMultipleAddresses(ctx)) }},
-			{"SharedDeviceAddresses", func() error { return integrationResponse(r.SharedDeviceAddresses(ctx)) }},
-			{"RecentlyAddedDevices", func() error { return integrationRows(r.RecentlyAddedDevices(ctx, "1 day")) }},
-			{"ErrorDisabledPorts", func() error { return integrationResponse(r.ErrorDisabledPorts(ctx)) }},
-			{"PortsWithMostVLANs", func() error { return integrationResponse(r.PortsWithMostVLANs(ctx, nil)) }},
-			{"DuplicatePrivateNetworks", func() error { return integrationResponse(r.DuplicatePrivateNetworks(ctx)) }},
-			{"VLANsOnlyOnUplinks", func() error { return integrationResponse(r.VLANsOnlyOnUplinks(ctx, nil)) }},
-			{"VLANsNeverConfigured", func() error { return integrationResponse(r.VLANsNeverConfigured(ctx, nil)) }},
-			{"UnusedVLANs", func() error { return integrationResponse(r.UnusedVLANs(ctx, nil)) }},
-			{"DeviceVLANCount", func() error { return integrationRows(r.DeviceVLANCount(ctx)) }},
+		const peer = "192.0.2.11"
+		integrationRows(t, "DeviceAddressesWithoutDNS", r.DeviceAddressesWithoutDNS, func(row netdisco.DeviceAddressWithoutDNSRow) bool {
+			return row.IP == ip && row.Alias == "10.89.50.1" && isValue(row.Name, "switch-a")
+		})
+		integrationRows(t, "DevicesByLocation", r.DevicesByLocation, func(row netdisco.DeviceLocationRow) bool {
+			return row.IP == ip && isValue(row.Location, "integration-lab") && isValue(row.Vendor, "fixture-vendor")
+		})
+		integrationRows(t, "DeviceDNSMismatches", r.DeviceDNSMismatches, func(row netdisco.DeviceDNSMismatchRow) bool {
+			return row.IP == peer && isValue(row.Name, "switch-b") && isValue(row.DNS, "old-switch-b.invalid")
+		})
+		integrationRows(t, "DevicePoEStatus", r.DevicePoEStatus, func(row netdisco.DevicePoEStatusRow) bool {
+			return row.IP == ip && row.Module == 1 && isValue(row.Power, 60000)
+		})
+		integrationRows(t, "PortUtilization", bindIntegration(r.PortUtilization, &netdisco.PortUtilizationOptions{
+			AgeNum: new(2), AgeUnit: "weeks",
+		}), func(row netdisco.PortUtilizationRow) bool {
+			return row.IP == peer && row.PortCount == 2 && row.PortsInUse == 1 && row.PortsShutdown == 1
+		})
+		integrationRows(t, "IPInventory", bindIntegration(r.IPInventory, &netdisco.IPInventoryOptions{
+			Subnet: "198.51.100.0/24",
+		}), func(row netdisco.IPInventoryRow) bool {
+			return row.IP == "198.51.100.1" && isValue(row.MAC, "02:00:00:00:00:01") && isValue(row.Active, true)
+		})
+		integrationRows(t, "SubnetUtilization", bindIntegration(r.SubnetUtilization, &netdisco.SubnetUtilizationOptions{
+			Subnet: "198.51.100.0/24",
+		}), func(row netdisco.SubnetUtilizationRow) bool {
+			return row.Subnet == "198.51.100.0/24" && row.SubnetSize == 256 && row.Active == 4 && row.Percent == 2
+		})
+		integrationRows(t, "NodesWithMultipleIPs", r.NodesWithMultipleIPs, func(row netdisco.NodeMultipleIPsRow) bool {
+			return row.MAC == "02:00:00:00:00:04" && row.IPCount == 2 && row.Switch == ip && row.Port == port
+		})
+		integrationRows(t, "DiscoveredNodes", bindIntegration(r.DiscoveredNodes, &netdisco.DiscoveredNodesOptions{
+			RemoteTypes: []string{"fixture-sensor"}, RemoteID: "fixture-endpoint", MatchAll: new(true),
+		}), func(row netdisco.DiscoveredNodeRow) bool {
+			return row.IP == ip && row.Port == port && isValue(row.RemoteID, "fixture-endpoint") &&
+				isValue(row.RemoteType, "fixture-sensor") && row.RemoteIP == nil
+		})
+		integrationRows(t, "DuplexMismatches", r.DuplexMismatches, func(row netdisco.DuplexMismatchRow) bool {
+			return row.LeftIP == ip && row.RightIP == peer && row.LeftPort == uplink.Name() && row.RightPort == port &&
+				isValue(row.LeftDuplex, "full") && isValue(row.RightDuplex, "half")
+		})
+		integrationRows(t, "HalfDuplexPorts", r.HalfDuplexPorts, func(row netdisco.HalfDuplexPortRow) bool {
+			return row.IP == peer && row.Port == port && isValue(row.Duplex, "half") &&
+				row.Device != nil && isValue(row.Device.Name, "switch-b")
+		})
+		integrationRows(t, "AdministrativelyDownPorts", r.AdministrativelyDownPorts, func(row netdisco.AdministrativelyDownPortRow) bool {
+			return row.IP == peer && row.Port == "Gi1/0/3" && isValue(row.UpAdmin, "down") && isValue(row.Description, "disabled")
+		})
+		integrationRows(t, "BlockingPorts", r.BlockingPorts, func(row netdisco.BlockingPortRow) bool {
+			return row.IP == peer && row.Port == port && isValue(row.STP, "blocking")
+		})
+		integrationRows(t, "PortsWithMultipleNodes", bindIntegration(r.PortsWithMultipleNodes, new(100)), func(row netdisco.PortMultipleNodesRow) bool {
+			return row.IP == ip && row.Port == port && row.MACCount == 2
+		})
+		ssid := func(row netdisco.SSIDSummaryRow) bool {
+			return isValue(row.SSID, "fixture-wifi") && isValue(row.Broadcast, true) && row.Count == 1
 		}
-		for _, call := range calls {
-			t.Run(call.name, func(t *testing.T) { integrationOK(t, call.run()) })
+		integrationRows(t, "SSIDSummary", r.SSIDSummary, ssid)
+		integrationRows(t, "SSIDPorts", bindIntegration(r.SSIDPorts, "fixture-wifi"), func(row netdisco.SSIDPortRow) bool {
+			return row.IP == ip && row.Port != nil && row.Port.Port == radio.Name() &&
+				row.Device != nil && isValue(row.Device.Name, "switch-a")
+		})
+		integrationRows(t, "VLANMismatches", r.VLANMismatches, func(row netdisco.VLANMismatchRow) bool {
+			// The upstream query aggregates endpoint identities and VLAN lists
+			// independently. Assert the contents without assuming their order.
+			if row.LeftIP == nil || row.RightIP == nil {
+				return false
+			}
+			ips := []string{*row.LeftIP, *row.RightIP}
+			lists := [][]string{row.LeftVLANs, row.RightVLANs}
+			return slices.Contains(ips, ip) && slices.Contains(ips, peer) &&
+				slices.ContainsFunc(lists, func(v []string) bool { return slices.Equal(v, []string{"n:100", "300"}) }) &&
+				slices.ContainsFunc(lists, func(v []string) bool { return slices.Equal(v, []string{"100", "n:200"}) }) &&
+				strings.Join(row.LeftVLANs, ", ") == row.OnlyLeftVLANs && strings.Join(row.RightVLANs, ", ") == row.OnlyRightVLANs
+		})
+		integrationRows(t, "VLANInventory", r.VLANInventory, func(row netdisco.VLANInventoryRow) bool {
+			return row.VLAN == 100 && isValue(row.Description, "fixture-vlan") && row.DeviceCount == 1 && row.PortCount == 4
+		})
+		integrationRows(t, "VLANMultipleNames", r.VLANMultipleNames, func(row netdisco.VLANMultipleNamesRow) bool {
+			return row.VLAN == 100 && row.DeviceCount == 2 && row.PortCount == 5 &&
+				slices.Equal(row.Descriptions, []string{"fixture-vlan", "other-name"})
+		})
+		integrationRows(t, "APChannelDistribution", r.APChannelDistribution, func(row netdisco.APChannelDistributionRow) bool {
+			return row.Channel == 36 && row.Count == 1
+		})
+		integrationRows(t, "APClients", r.APClients, func(row netdisco.APClientsRow) bool {
+			return row.IP == ip && row.MACCount == 1 && row.Ports != nil && row.Ports.Port == radio.Name()
+		})
+		integrationRows(t, "APRadioChannelPower", r.APRadioChannelPower, func(row netdisco.APRadioChannelPowerRow) bool {
+			return row.IP == ip && row.Port == radio.Name() && row.Channel == 36 && isValue(row.Power, 12) && row.PowerDBm != nil
+		})
+		integrationRows(t, "SSIDInventory", r.SSIDInventory, ssid)
+		integrationRows(t, "DevicesMissingModelOrOS", r.DevicesMissingModelOrOS, func(row netdisco.DeviceInventoryRow) bool {
+			return row.IP == peer && isValue(row.DeviceName, "switch-b") && row.Version == nil
+		})
+		integrationRows(t, "DeviceInventory", r.DeviceInventory, func(row netdisco.DeviceInventoryRow) bool {
+			return row.IP == ip && isValue(row.Serial, "fixture-a") && isValue(row.Version, "1.0")
+		})
+		integrationRows(t, "DevicesWithMultipleAddresses", r.DevicesWithMultipleAddresses, func(row netdisco.DeviceMultipleAddressesRow) bool {
+			return row.IP == ip && row.DeviceName == "switch-a.invalid" && row.Count == 2
+		})
+		integrationRows(t, "SharedDeviceAddresses", r.SharedDeviceAddresses, func(row netdisco.SharedDeviceAddressRow) bool {
+			return row.Alias == "10.89.50.1" && row.Count == 2
+		})
+		integrationRows(t, "RecentlyAddedDevices", bindIntegration(r.RecentlyAddedDevices, "1 day"), func(row netdisco.RecentlyAddedDeviceRow) bool {
+			return row.IP == ip && row.DeviceName == "switch-a.invalid" && row.Creation != nil && isValue(row.OSVersion, "1.0")
+		})
+		integrationRows(t, "ErrorDisabledPorts", r.ErrorDisabledPorts, func(row netdisco.ErrorDisabledPortRow) bool {
+			return row.IP == peer && row.Port == "Gi1/0/3" && row.Reason == "loopback"
+		})
+		integrationRows(t, "PortsWithMostVLANs", bindIntegration(r.PortsWithMostVLANs, new(1)), func(row netdisco.PortVLANCountRow) bool {
+			return row.IP == ip && row.Port == uplink.Name() && row.VLANs == 2
+		})
+		integrationRows(t, "DuplicatePrivateNetworks", r.DuplicatePrivateNetworks, func(row netdisco.DuplicatePrivateNetworkRow) bool {
+			return row.Subnet == "10.89.50.0/24" && row.Count == 2 && len(row.Seen) == 2 &&
+				slices.Contains(row.Seen, "10.89.50.1 on "+ip) && slices.Contains(row.Seen, "10.89.50.1 on "+peer)
+		})
+		uplinkVLAN := func(row netdisco.DeviceVLANListRow) bool {
+			return row.IP == ip && slices.Equal(row.VLANs, []string{"300"})
 		}
+		integrationRows(t, "VLANsOnlyOnUplinks", bindIntegration(r.VLANsOnlyOnUplinks, new(1)), uplinkVLAN)
+		integrationRows(t, "VLANsNeverConfigured", bindIntegration(r.VLANsNeverConfigured, new(1)), func(row netdisco.DeviceVLANListRow) bool {
+			return row.IP == ip && slices.Equal(row.VLANs, []string{"500"})
+		})
+		integrationRows(t, "UnusedVLANs", bindIntegration(r.UnusedVLANs, &netdisco.UnusedVLANsOptions{
+			ChunkSize: new(1), Since: "1 month",
+		}), uplinkVLAN)
+		integrationRows(t, "DeviceVLANCount", r.DeviceVLANCount, func(row netdisco.DeviceVLANCountRow) bool {
+			return row.IP == ip && row.VLANs == 3
+		})
 		reports, err := r.List(ctx)
 		integrationOK(t, err)
-		if len(reports) != 35 {
-			t.Fatalf("reports = %d, want 34 built-ins plus custom", len(reports))
+		_, expectedReports := pinnedReportOperations(t)
+		expectedReports["/api/v1/report/my-reports/integration-custom"] = ""
+		for _, report := range reports {
+			path := "/api/v1/report/" + report.Ref.Category + "/" + report.Ref.Tag
+			if _, ok := expectedReports[path]; !ok {
+				t.Fatalf("unexpected or duplicate discovered report %q", path)
+			}
+			delete(expectedReports, path)
+		}
+		if len(expectedReports) != 0 {
+			t.Fatalf("reports missing from discovery: %v", expectedReports)
 		}
 		type row struct {
 			Answer int64  `json:"answer"`
@@ -297,6 +439,39 @@ func TestIntegration(t *testing.T) {
 		integrationOK(t, err)
 		if len(rows) != 1 || rows[0].Answer != 42 || rows[0].Label != "selected value" {
 			t.Fatalf("custom query result = %+v", rows)
+		}
+	})
+
+	t.Run("inline_custom_fields_and_role_scope", func(t *testing.T) {
+		operator := newClient(coverage.transport, netdisco.WithAPIKey("integration-operator-token"))
+		submit := func(c *netdisco.Client, device, iface, owner string) error {
+			return c.Queue.Submit(ctx, []netdisco.JobSpec{{
+				Action: "cf_owner", Device: device, Port: iface, Extra: owner,
+			}})
+		}
+		// Each configured field update must be submitted alone to execute inline.
+		integrationOK(t, submit(operator, ip, "", "switch-team"))
+		integrationOK(t, submit(operator, ip, port, "port-team"))
+		integrationStatus(t, submit(reader, ip, port, "forbidden"), http.StatusForbidden)
+		integrationStatus(t, submit(operator, "192.0.2.11", "", "out-of-scope"), http.StatusForbidden)
+		integrationStatus(t, operator.Queue.Submit(ctx, []netdisco.JobSpec{{Action: "discover", Device: ip}}),
+			http.StatusForbidden)
+		device, err := reader.Devices.Get(ctx, addr)
+		integrationOK(t, err)
+		access, err := reader.Ports.Get(ctx, ref)
+		integrationOK(t, err)
+		peer, err := reader.Devices.Get(ctx, netip.MustParseAddr("192.0.2.11"))
+		integrationOK(t, err)
+		if string(device.CustomFields["owner"]) != `"switch-team"` ||
+			string(access.CustomFields["owner"]) != `"port-team"` ||
+			string(peer.CustomFields["owner"]) != `"integration"` {
+			t.Fatalf("unexpected device, port or peer field: %s, %s, %s",
+				device.CustomFields["owner"], access.CustomFields["owner"], peer.CustomFields["owner"])
+		}
+		jobs, err := admin.Queue.Jobs(ctx, netdisco.JobFilter{})
+		integrationOK(t, err)
+		if len(jobs) != 0 {
+			t.Fatalf("inline or denied actions unexpectedly queued: %+v", jobs)
 		}
 	})
 
@@ -330,27 +505,48 @@ func TestIntegration(t *testing.T) {
 		}
 		// Action membership removes the entire multi-action row.
 		checkBackends(t, admin, "netdisco-arp", "netdisco-other")
-		integrationOK(t, admin.Devices.ImportNodes(ctx, addr, []netdisco.NodeImport{{Port: port, VLAN: 100, MAC: "02:00:00:00:00:99"}}))
-		integrationOK(t, admin.Devices.ImportARPs(ctx, addr, []netdisco.ARPImport{{MAC: "02:00:00:00:00:99", IP: "198.51.100.99"}}))
+		const mac, secondMAC = "02:00:00:00:00:99", "02:00:00:00:00:98"
+		integrationOK(t, admin.Devices.ImportNodes(ctx, addr, []netdisco.NodeImport{
+			{Port: port, VLAN: 100, MAC: mac},
+			{Port: radio.Name(), VLAN: 0, MAC: secondMAC},
+		}))
+		integrationOK(t, admin.Devices.ImportARPs(ctx, addr, []netdisco.ARPImport{
+			{MAC: mac, IP: "198.51.100.99", DNS: new("fixture-99.invalid")},
+			{MAC: secondMAC, IP: "2001:db8::98"},
+		}))
+		// The API exposes the original raw body as the worker's subaction.
+		// Check actual stored tuples, including explicit zero and omitted DNS.
+		expected := map[string][]map[string]any{
+			"macsuck": {
+				{"port": port, "vlan": 100.0, "mac": mac},
+				{"port": radio.Name(), "vlan": 0.0, "mac": secondMAC},
+			},
+			"arpnip": {
+				{"mac": mac, "ip": "198.51.100.99", "dns": "fixture-99.invalid"},
+				{"mac": secondMAC, "ip": "2001:db8::98"},
+			},
+		}
 		jobs, err = admin.Queue.Jobs(ctx, netdisco.JobFilter{Device: ip})
 		integrationOK(t, err)
-		if len(jobs) != 2 {
-			t.Fatalf("import queue rows = %d, want 2", len(jobs))
-		}
-		imports := make(map[string]int)
 		for _, job := range jobs {
-			if job.Status == nil || *job.Status != "queued" || job.Action == nil || (*job.Action != "macsuck" && *job.Action != "arpnip") {
+			if !isValue(job.Status, "queued") || !isValue(job.Device, ip) || job.Action == nil || job.Subaction == nil {
 				t.Fatalf("unexpected import job: %+v", job)
 			}
-			imports[*job.Action]++
+			var tuples []map[string]any
+			integrationOK(t, json.Unmarshal([]byte(*job.Subaction), &tuples))
+			want, ok := expected[*job.Action]
+			if !ok || !reflect.DeepEqual(tuples, want) {
+				t.Fatalf("unexpected payload for %s: %v, want %v", *job.Action, tuples, want)
+			}
+			delete(expected, *job.Action)
 		}
-		if imports["macsuck"] != 1 || imports["arpnip"] != 1 {
-			t.Fatalf("expected one job per import, got %v", imports)
+		if len(expected) != 0 {
+			t.Fatalf("missing queued imports: %v", expected)
 		}
 		nodes, err := reader.Nodes.OnDevice(ctx, addr, netdisco.DeviceNodesOptions{})
 		integrationOK(t, err)
 		for _, node := range nodes {
-			if node.MAC == "02:00:00:00:00:99" {
+			if node.MAC == mac || node.MAC == secondMAC {
 				t.Fatal("import unexpectedly processed without a worker")
 			}
 		}
@@ -363,19 +559,31 @@ func TestIntegration(t *testing.T) {
 	})
 
 	t.Run("tenant_job_and_skiplist_scope", func(t *testing.T) {
-		lab := newClient(netdisco.WithAPIKey("integration-admin-token"), netdisco.WithTenant("lab"))
-		batch := []netdisco.JobSpec{{Action: "discover", Device: ip}}
+		lab := newClient(coverage.transport, netdisco.WithAPIKey("integration-admin-token"), netdisco.WithTenant("lab"))
+		// Compare with this test's own baseline so it also runs independently.
+		baseline, err := admin.Queue.Backends(ctx)
+		integrationOK(t, err)
+		slices.Sort(baseline)
+		if !slices.Contains(baseline, "netdisco-other") {
+			t.Fatalf("missing default control record: %v", baseline)
+		}
+		// Use a different action than the lab's seeded discover job. It must
+		// also be absent from both skiplists so cleanup preserves the baseline.
+		batch := []netdisco.JobSpec{{Action: "nbtstat", Device: ip}}
 		integrationOK(t, admin.Queue.Submit(ctx, batch))
 		if err := lab.Queue.Submit(ctx, batch); !errors.Is(err, netdisco.ErrTenantBodyWriteDisabled) {
 			t.Fatalf("tenant body write: %v", err)
 		}
-		for _, client := range []*netdisco.Client{admin, lab} {
+		checkJob := func(client *netdisco.Client, action string) {
+			t.Helper()
 			jobs, err := client.Queue.Jobs(ctx, netdisco.JobFilter{})
 			integrationOK(t, err)
-			if len(jobs) != 1 || jobs[0].Action == nil || *jobs[0].Action != "discover" {
-				t.Fatalf("expected one discover job, got %+v", jobs)
+			if len(jobs) != 1 || !isValue(jobs[0].Action, action) || !isValue(jobs[0].Device, ip) {
+				t.Fatalf("expected one %s job, got %+v", action, jobs)
 			}
 		}
+		checkJob(admin, "nbtstat")
+		checkJob(lab, "discover")
 		checkBackends(t, lab, "lab-arp", "lab-both", "lab-other")
 		// No job is done. The device skiplist is still cleared.
 		n, err := lab.Devices.DeleteJobs(ctx, addr, netdisco.DeviceJobDeleteOptions{
@@ -397,13 +605,14 @@ func TestIntegration(t *testing.T) {
 		if n != 1 {
 			t.Fatalf("lab removed %d jobs, want 1", n)
 		}
-		checkBackends(t, admin, "netdisco-other")
-		n, err = admin.Queue.Clear(ctx)
+		checkJob(admin, "nbtstat")
+		checkBackends(t, admin, baseline...)
+		n, err = admin.Queue.Delete(ctx, netdisco.JobDeleteOptions{Device: ip, Action: "nbtstat"})
 		integrationOK(t, err)
 		if n != 1 {
 			t.Fatalf("default removed %d jobs, want 1", n)
 		}
-		checkBackends(t, admin)
+		checkBackends(t, admin, baseline...)
 	})
 
 	t.Run("user_token_lifecycle_and_statistics", func(t *testing.T) {
@@ -412,7 +621,7 @@ func TestIntegration(t *testing.T) {
 		if !token.Permanent {
 			t.Fatal("permanent token grant was lost")
 		}
-		service := newClient(netdisco.WithAPIKey(token.APIKey))
+		service := newClient(coverage.transport, netdisco.WithAPIKey(token.APIKey))
 		_, err = service.Devices.Get(ctx, addr)
 		integrationOK(t, err)
 		users, err := admin.Users.List(ctx)
@@ -426,7 +635,7 @@ func TestIntegration(t *testing.T) {
 		if !found {
 			t.Fatal("provisioned user missing expected token status")
 		}
-		lab := newClient(netdisco.WithTenant("lab"), netdisco.WithAPIKey("integration-admin-token"))
+		lab := newClient(coverage.transport, netdisco.WithTenant("lab"), netdisco.WithAPIKey("integration-admin-token"))
 		labUsers, err := lab.Users.List(ctx)
 		integrationOK(t, err)
 		if len(labUsers) == 0 || slices.ContainsFunc(labUsers, func(u netdisco.User) bool { return u.Username == "integration-service" }) {
@@ -442,11 +651,21 @@ func TestIntegration(t *testing.T) {
 		}
 	})
 
+	// A 200 alone is insufficient. Require the decoding and effect checks
+	// above to pass before crediting the recorded method/path pairs.
+	if t.Failed() {
+		return
+	}
 	t.Run("all_79_upstream_operations", func(t *testing.T) {
+		coverage.mu.Lock()
+		defer coverage.mu.Unlock()
 		for _, operation := range coverage.operations {
 			if !coverage.seen[operation.key] {
 				t.Errorf("no successful public invocation for %s", operation.key)
 			}
+		}
+		if len(coverage.seen) != 79 {
+			t.Errorf("observed %d distinct default operations, want 79", len(coverage.seen))
 		}
 	})
 }
@@ -466,17 +685,32 @@ func integrationStatus(t *testing.T, err error, want int) {
 	}
 }
 
-func integrationRows[T any](rows []T, err error) error {
-	if err != nil {
-		return err
-	}
-	if len(rows) == 0 {
-		return errors.New("synthetic fixture unexpectedly returned no rows")
-	}
-	return nil
+func isValue[T comparable](got *T, want T) bool {
+	return got != nil && *got == want
 }
 
-func integrationResponse[T any](_ T, err error) error { return err }
+// bindIntegration gives parameterized methods the same signature as parameterless reports.
+func bindIntegration[A, T any](call func(context.Context, A) (T, error), arg A) func(context.Context) (T, error) {
+	return func(ctx context.Context) (T, error) { return call(ctx, arg) }
+}
+
+// integrationRows requires a matching seeded row. Empty arrays and JSON null
+// must not count as evidence for a report's wire format.
+func integrationRows[T any](t *testing.T, name string, read func(context.Context) ([]T, error), match func(T) bool) {
+	t.Helper()
+	integrationResult(t, name, read, func(rows []T) bool { return slices.ContainsFunc(rows, match) })
+}
+
+func integrationResult[T any](t *testing.T, name string, read func(context.Context) (T, error), match func(T) bool) {
+	t.Helper()
+	t.Run(name, func(t *testing.T) {
+		got, err := read(t.Context())
+		integrationOK(t, err)
+		if !match(got) {
+			t.Fatalf("expected seeded values in %+v", got)
+		}
+	})
+}
 
 type integrationOperation struct {
 	key     string

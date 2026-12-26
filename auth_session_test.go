@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
 	"github.com/gatework/go-netdisco"
 )
@@ -224,6 +225,87 @@ func TestIncompleteTenantRecoveryDoesNotReplay(t *testing.T) {
 			}
 			if tc.body == "" && !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatal("lost read failure")
+			}
+		})
+	}
+}
+
+func TestRecoveryRequiresCompleteErrorBody(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			for _, tc := range []struct {
+				name        string
+				size        int
+				interrupted bool
+				wantErr     error
+			}{
+				{"at limit", 4096, false, nil},
+				{"over limit", 4097, false, netdisco.ErrResponseTooLarge},
+				{"interrupted at limit", 4096, true, io.ErrUnexpectedEOF},
+				{"interrupted on overflow byte", 4097, true, netdisco.ErrResponseTooLarge},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					var logins, submits, probes atomic.Int32
+					opts := []netdisco.Option{netdisco.WithCredentials("user", "password")}
+					if status == http.StatusNotFound {
+						opts = append(opts, netdisco.WithTenant("lab"), netdisco.WithTenantBodyWrites())
+					}
+					body := &trackedBody{Reader: strings.NewReader(strings.Repeat(" ", tc.size-2) + "{}")}
+					if tc.interrupted {
+						body.Reader = iotest.DataErrReader(io.MultiReader(body.Reader, failedReader{io.ErrUnexpectedEOF}))
+					}
+					c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+						switch r.URL.Path {
+						case "/login":
+							logins.Add(1)
+							return fixtureResponse(200, `{"api_key":"key"}`), nil
+						case "/api/v1/statistics":
+							probes.Add(1)
+						case "/api/v1/queue/jobs", "/t/lab/api/v1/queue/jobs":
+							if submits.Add(1) > 1 {
+								return fixtureResponse(200, `{"success":true}`), nil
+							}
+							if status == http.StatusNotFound {
+								return fixtureResponse(401, "{}"), nil
+							}
+						default:
+							t.Errorf("unexpected route %s", r.URL.Path)
+						}
+						return &http.Response{StatusCode: status, Body: body}, nil
+					}, opts...)
+					err := c.Queue.Submit(t.Context(), []netdisco.JobSpec{{Action: "discover"}})
+					if !body.closed.Load() {
+						t.Error("error response left open")
+					}
+					if tc.interrupted && !errors.Is(err, io.ErrUnexpectedEOF) {
+						t.Error("lost the read error returned with the last byte")
+					}
+					wantSubmits, wantLogins, wantProbes := int32(1), int32(1), int32(0)
+					if status == http.StatusNotFound {
+						wantProbes = 1
+					}
+					if tc.wantErr == nil {
+						wantSubmits = 2
+						if status == http.StatusUnauthorized {
+							wantLogins = 2
+						}
+						if err != nil {
+							t.Errorf("complete rejection prevented recovery: %v", err)
+						}
+					} else {
+						failure, ok := errors.AsType[*netdisco.HTTPError](err)
+						if !ok || failure.StatusCode != status || !errors.Is(err, tc.wantErr) ||
+							errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+							t.Errorf("incomplete rejection lost status or cause: %v", err)
+						}
+					}
+					if logins.Load() != wantLogins || submits.Load() != wantSubmits || probes.Load() != wantProbes {
+						t.Errorf("logins=%d submits=%d probes=%d", logins.Load(), submits.Load(), probes.Load())
+					}
+				})
 			}
 		})
 	}

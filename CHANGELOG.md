@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.1] - 2026-12-25
+
+- Reject missing hosts before opening a connection and check read cancellation after decoding.
+- Isolate logout on a fresh standard transport to avoid retrying a state-changing GET on a stale connection.
+- Redact tokens, client pointers and HTTP error diagnostics in ordinary formatting and structured logs. Treat explicit JSON output as sensitive.
+- Reject installation URLs ending in an API or tenant path. Pass the tenant through `WithTenant`.
+- Keep oversized HTTP errors inspectable through `HTTPError` and `ErrResponseTooLarge`. Authentication recovery requires a completely read error body.
+- Isolate new logins after logout from earlier credential exchanges.
+- Require the requested username in successful administrative token acknowledgements. See [migration notes](docs/migration.md).
+- Verify seeded fields for all 35 typed reports, import payloads and inline custom fields against Netdisco 2.117002.
+
 ## [0.2.0] - 2026-12-25
 
 ### Breaking changes

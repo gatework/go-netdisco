@@ -2,12 +2,12 @@
 
 A Go client for [Netdisco 2.117002](https://github.com/netdisco/netdisco/tree/29324b9b89be895d12cb2614143fc14c4b61ae88). Covers all **79 default HTTP operations**: inventory and relations, searches, reports, authentication, users, statistics and the job queue. Requires **Go 1.27+**, with no external runtime dependencies.
 
-**v0.2.0 introduces breaking changes from v0.1.2.** The [migration table](docs/migration.md) covers resource identifiers, node results and write safety. See the [operation matrix](docs/operations.md) for each route, input, result and role.
+**v0.2.1 is a source-compatible patch for v0.2.0.** The [migration table](docs/migration.md) covers resource identifiers, node results and write safety. See the [operation matrix](docs/operations.md) for each route, input, result and role.
 
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.2.0
+go get github.com/gatework/go-netdisco@v0.2.1
 ```
 
 ```go
@@ -47,11 +47,11 @@ func main() {
 }
 ```
 
-Pass the installation root, including any reverse proxy prefix, **without** `/api/v1`. `WithTenant("lab")` selects a data tenant; login still uses the default authentication database. `WithCredentials(username, password)` enables lazy login and one credential recovery after a 401. Credentials and static tokens are mutually exclusive. Without either option, the client can use a `no_auth` deployment or an injected transport that supplies delegated authentication.
+Pass the installation root, including any reverse proxy prefix, **without** `/api/v1` or `/t/{tenant}`. `WithTenant("lab")` selects a data tenant. Login still uses the default authentication database. `WithCredentials(username, password)` enables lazy login and one credential recovery after a 401. Credentials and static tokens are mutually exclusive. Without either option, the client can use a `no_auth` deployment or an injected transport that supplies delegated authentication.
 
 **Tenant writes are guarded.** On Netdisco 2.117002 the `/t/{tenant}` forward can drop JSON bodies while reporting success. With a tenant selected, submission, imports, issuance and revocation fail locally with `ErrTenantBodyWriteDisabled`. Only use `WithTenantBodyWrites()` after verifying that the installation preserves the raw request body. Reads, login, logout and DELETE remain available. The client never reroutes a data write to another tenant.
 
-A client is safe for concurrent use. Create it once per identity and tenant; do not copy it or reassign its module fields. Every network method takes a context first. The default operation deadline is 30 seconds, including authentication; the default successful-response limit is 64 MiB (HTTP error messages are captured up to 4 KiB). Adjust these with `WithTimeout` and `WithResponseLimit`.
+A client is safe for concurrent use. Create it once per identity and tenant; do not copy it or reassign its module fields. Every network method takes a context first. The default operation deadline is 30 seconds, including authentication; the default successful-response limit is 64 MiB (HTTP error responses over 4 KiB return `ErrResponseTooLarge` and cannot trigger authentication recovery). Adjust these with `WithTimeout` and `WithResponseLimit`.
 
 `WithHTTPClient` copies the supplied configuration and borrows its transport and timeout. The client creates its own cookie jar and disables redirects. The default transport verifies TLS certificates. Configure private certificate authorities on an injected transport. `CloseIdleConnections` does not log out, and affects other clients if they share the injected transport.
 
@@ -126,6 +126,8 @@ Use `errors.AsType[*netdisco.HTTPError](err)` to inspect HTTP status and `errors
 `Queue.Submit` acknowledges acceptance without returning job IDs. A worker may later reject the job. Imports require a nonempty batch, MAC plus port for nodes and MAC plus IP for ARPs. Netdisco validates formats. An empty import acknowledgement cannot prove queue insertion.
 
 Use `JobFilter` to list jobs. Use `JobDeleteOptions` or `DeviceJobDeleteOptions` to delete. Only device, action and backend constrain skiplist records. An action matches the entire record, including other actions. Port, status, username and user IP require `AllowBroaderSkiplist: true`. **A status-only deletion can clear the entire tenant skiplist even when zero jobs match.** Empty selections fail. The dedicated full removals are `Queue.Clear(ctx)` and `Devices.ClearJobs(ctx, addr)`.
+
+Keep credentials out of log fields. Ordinary `fmt` and `slog` output redacts `*Client`, `Token` and the message on `HTTPError`. Explicit JSON encoding of tokens and direct access to `APIKey` or `HTTPError.Message` still reveal sensitive data.
 
 `Auth.Logout` discards the current local token and cookies after a valid acknowledgement. Use `Users.RevokeToken` for administrative revocation. Configured credentials remain available for subsequent login. Serialize logout with other calls when ordered shutdown matters.
 

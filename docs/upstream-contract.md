@@ -22,9 +22,9 @@ Handlers and database result schemas take precedence when Swagger descriptions d
 | --- | --- |
 | Authentication | Invalid/missing tokens yield 401; valid identities without the required role yield 403. Login uses Basic auth; ordinary calls use Bearer auth. There is no assumed one-hour token cache. |
 | Token lifetime | Login may renew an existing token. Permanent status and ACL are returned grants; there is no invented expiry timestamp. A token ACL restricts source addresses. |
-| Tenant authentication | The outer `/t/{tenant}/...` route may return 401 before the inner route can read a token. The client may bootstrap once through default-tenant statistics. A fully read 404 can establish a session. A credential refresh can follow a further 401 within the same budget. No write is redirected to the default tenant. |
+| Tenant authentication | The outer `/t/{tenant}/...` route may return 401 before the inner route can read a token. The client may bootstrap once through default-tenant statistics. A fully read 404 can establish a session. HTTP error bodies above 4096 bytes are incomplete for recovery purposes. A credential refresh can follow a further 401 within the same budget. No write is redirected to the default tenant. |
 | Session limitations | Logout's 200 is not proof of remote revocation. Multi-worker tests also observed tenant/session failures after denied requests; independent Python reproduced the logout discrepancy. The client bounds recovery and surfaces remaining failures. It does not promise to repair upstream worker/session state. |
-| User database | User listing reads the selected tenant; token issuance/revocation acts in the default authentication database. |
+| User database | User listing reads the selected tenant; token issuance/revocation acts in the default authentication database and must acknowledge the requested username. |
 | Device search | Explicit filters override fuzzy `q`. Repeated filters remain repeated. A page needs both limit and offset; the client rejects nonpositive limits. IP is included in explicit projections. |
 | Other searches | They are unpaged. Omitted booleans can behave differently from UI/Swagger defaults. Node search has MAC-mode, address/name-mode and empty-array shapes. A present collection must be an array. Omitted optional node relations stay nil and requested empty relations retain `[]`. |
 | Object absence | Singular objects generally return 404. Some relation/node queries return empty arrays for missing parents; the client does not turn these into existence claims. |
@@ -49,6 +49,10 @@ The client blocks `Queue.Submit`, `Devices.ImportNodes`, `Devices.ImportARPs`, `
 
 The [global deletion handler](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/API/Queue.pm#L156-L176) and [device handler](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/API/Objects.pm#L220-L243) delete jobs and skiplist records separately. A whole backend/device row can match an action if its action set overlaps. Job-only options require `AllowBroaderSkiplist`. A zero job count does not establish an unchanged skiplist.
 
+## Logout and cancellation
+
+Netdisco exposes logout as a state-changing GET. With a standard `*http.Transport` the SDK sends it over a fresh transport clone using the session cookie jar, then closes the clone's idle connections. This avoids a retry caused by reusing a stale connection. A custom `RoundTripper` must supply its own single-attempt policy. Client timeouts cover the whole call. Context cancellation while decoding a buffered read is checked before returning the result. It cannot interrupt arbitrary custom decoder code. An already confirmed write keeps its acknowledgement.
+
 ## Outcome handling
 
 | Evidence | Client behavior |
@@ -63,7 +67,7 @@ The [global deletion handler](https://github.com/netdisco/netdisco/blob/29324b9b
 
 `go test -race -shuffle=on ./...` exercises public interface contracts against HTTP fixtures: concurrency, login recovery, cancellation, body ownership, errors, encoded paths/queries, nullable data, node variants, topology and lazy page termination. The snapshot integrity test checks the pinned version, checksum and manifest independently of implementation routes. Report tests invoke every named report against the snapshot's routes.
 
-`./script/integration -v` runs a fresh, digest-pinned Netdisco 2.117002 and PostgreSQL deployment with real schema version 104. The suite records successful public HTTP calls against the independent 79-operation manifest, including all default reports, custom report discovery/execution, object relations, search modes, tenant isolation, permissions, queue writes/imports, deletion, user creation and explicit token revocation. Synthetic data produces nonempty representative relations. A fresh client's 401 proves explicit revocation.
+`./script/integration -v` runs a fresh, digest-pinned Netdisco 2.117002 and PostgreSQL deployment with real schema version 104. The suite records successful public HTTP calls against the independent 79-operation manifest, including all default reports, custom report discovery/execution, object relations, search modes, tenant isolation, permissions, queue writes/imports, deletion, user creation and explicit token revocation. All 35 named report methods must match seeded fields. The fixture checks import payloads, inline device and port field readback and scoped port-control denials. A fresh client's 401 proves explicit revocation.
 
 The web fixture uses **one worker**: multi-worker session behavior described above remains an upstream limitation, not a passing integration claim. No collection scheduler or backend worker is running. Imports are verified as queued records, never as real-device discovery. Live devices, arbitrary deployment plugins, reverse proxies and production authentication providers were not exercised. Prefix and encoded-path handling are covered by local HTTP contracts.
 

@@ -1,7 +1,6 @@
 package netdisco
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -45,6 +44,8 @@ func (k NodeSearchKind) Valid() bool {
 // NodeSearchResult is the result of a node search. Its zero value is an
 // empty result. ByMAC and ByAddress return shared, read-only views of the
 // selected result. Copies refer to the same underlying collections.
+//
+//nolint:recvcheck // Decoding must mutate a pointer. Read access and marshaling retain their value receivers.
 type NodeSearchResult struct {
 	byMAC     *NodeMACResult
 	byAddress *NodeAddressResult
@@ -166,14 +167,22 @@ func (r *NodeAddressMatch) UnmarshalJSON(data []byte) error {
 		*r = NodeAddressMatch{netBIOS: &row}
 		return nil
 	}
-	var row NodeIPSearchResult
-	if err := decodeJSON(data, &row); err != nil {
+	// Keep a present VRF string with its row. The decoder clears the
+	// pointer on JSON null and leaves it nil when the key is absent.
+	var row struct {
+		NodeIPSearchResult
+		vrf string
+	}
+	if columns.VRF {
+		row.VRF = &row.vrf
+	}
+	if err := decodeJSON(data, &row.NodeIPSearchResult); err != nil {
 		return err
 	}
 	if row.IP == "" {
 		return errors.New("netdisco: node address match lacks ip or nbname")
 	}
-	*r = NodeAddressMatch{ip: &row}
+	*r = NodeAddressMatch{ip: &row.NodeIPSearchResult}
 	return nil
 }
 
@@ -201,10 +210,26 @@ func (rows *nodeRows[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 
 // UnmarshalJSON handles both object variants and Netdisco's empty [] result.
 func (r *NodeSearchResult) UnmarshalJSON(data []byte) error {
-	data = bytes.TrimSpace(data)
-	if len(data) >= 2 && data[0] == '[' && data[len(data)-1] == ']' {
-		if len(bytes.Trim(data[1:len(data)-1], " \n\r\t")) != 0 {
+	var next NodeSearchResult
+	if err := decodeJSON(data, &next); err != nil {
+		return err
+	}
+	*r = next
+	return nil
+}
+
+// UnmarshalJSONFrom consumes the response directly from the wire decoder.
+// Commit the selected variant only after all of its rows have decoded.
+func (r *NodeSearchResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if dec.PeekKind() == '[' {
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		if dec.PeekKind() != ']' {
 			return errors.New("netdisco: node search returned a nonempty top-level array")
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return err
 		}
 		*r = NodeSearchResult{}
 		return nil
@@ -217,7 +242,7 @@ func (r *NodeSearchResult) UnmarshalJSON(data []byte) error {
 		Wireless  nodeRows[NodeWirelessSearchResult] `json:"wireless"`
 		Ports     nodeRows[DevicePort]               `json:"ports"`
 	}
-	if err := decodeJSON(data, &rows); err != nil {
+	if err := jsonv2.UnmarshalDecode(dec, &rows, wireOptions, jsontext.AllowDuplicateNames(false)); err != nil {
 		return err
 	}
 	hasMACData := rows.IPs != nil || rows.Sightings != nil || rows.NetBIOS != nil || rows.Wireless != nil || rows.Ports != nil
@@ -248,7 +273,10 @@ func (r NodeSearchResult) MarshalJSON() ([]byte, error) {
 // Search returns one of the typed node search variants. This endpoint is not paged.
 func (s *Nodes) Search(ctx context.Context, opts NodeSearchOptions) (NodeSearchResult, error) {
 	if opts.Q == "" {
-		return NodeSearchResult{}, errors.New("netdisco: node search query is required")
+		return NodeSearchResult{}, invalidArgument("node search query is required")
+	}
+	if err := validateDateRange(opts.DateRange); err != nil {
+		return NodeSearchResult{}, err
 	}
 	query := url.Values{"q": {opts.Q}}
 	setBool(query, "partial", opts.Partial)

@@ -1,4 +1,33 @@
-# Review of go-netdisco v0.2.0
+# Review of go-netdisco and the Netdisco gateway
+
+## v0.2.1 and v0.3.0
+
+The review follows SDK requests through the managed gateway's permission checks, approval journal, dispatch, verification and local service-token delivery. Both SDK versions preserve Go 1.27 and `Reports.Run[T]`. See [migration costs](migration.md) for the changes that require caller edits.
+
+| Priority | Reproduced behavior | Correction and regression coverage |
+| --- | --- | --- |
+| P0 | With SDK v0.2.0, a tenant DELETE followed by a 4097-byte 401, or a complete 401 and a 4097-byte bootstrap 404, issued two DELETE requests. | v0.2.1 propagates overflow and keeps the HTTP status inspectable. The gateway also protects its pinned dependency. `TestTenantDeleteRequiresCompleteRejection` counts one DELETE in both cases and two for the complete 4096-byte control case. |
+| P0 | A state-changing GET logout on a reused HTTP/1 connection could be replayed after EOF. A missing account flag could appear to deny a privilege. | v0.2.1 isolates logout on standard transports. v0.3.0 requires complete user evidence. Gateway management reviews bind the effective ACL and recheck the account before dispatch. See `TestLogoutDoesNotReplayOnEOF`, `TestUserEvidence` and `TestNetdiscoFrozenAccountGrant`. |
+| P1 | A valid response for a different resource passed presence checks. Truncated output could hide a misattributed row. | Typed device and port checks compare the requested keys on every scoped row. Neighbor and LAG relations have separate rules. See `TestResponseIdentity` and `TestRelationRejectsWrongParentAfterLimit`. |
+| P1 | The server ignored mixed fuzzy queries. An IP predicate could override a requested OR. A read could succeed after a slow decoder exceeded its deadline. | Validate combinations before I/O and recheck read cancellation. See `TestSearchConstraints`, `TestInvalidParametersNeverReachTransport` and `TestReadDeadlineDuringDecoding`. |
+| P1 | A delivered deletion acknowledgement could be lost on cancellation. The CLI exposed an empty target during token collection. | Keep confirmed receipts and zero counts in the journal. Publish a synced private file using a same-directory hard link. See `TestNetdiscoDeletionAcknowledgement` and `TestServiceTokenPublication`. |
+| P2 | Buffering the complete node search envelope duplicated response data. JSON lookahead could hide an oversized response. | Stream the envelope, keep a present VRF with its row, and preserve the reader failure. See `TestNodeVRF` and `TestNodeSearchLimitAtTokenBoundary`. |
+
+### Allocation measurements
+
+Compared the pre-review working tree based on v0.2.0 with the v0.3.0 candidate on an Apple M5, macOS arm64, Go 1.27.5 and `GOMAXPROCS=2`. Both used the same public benchmarks, a synthetic transport, 200 ms samples and ten runs per case. Each block ran the baseline, candidate, candidate and baseline in sequence. `benchstat` reported the following medians.
+
+| Benchmark | Before | After | Allocations per operation |
+| --- | --- | --- | --- |
+| Mixed IP and NetBIOS, 10,000 rows | 4.275 MiB | 2.273 MiB | About 45,100 to 45,080 |
+| Address-only decode, 10,000 rows | 2.029 MiB | 2.029 MiB | About 20,030 in both |
+| Device page, 100 rows | 119.4 KiB | 119.4 KiB | 453 in both |
+| Projected empty search | 3.078 KiB | 3.102 KiB | 41 in both |
+| VLAN report, 10,000 rows | 1.088 MiB | 1.088 MiB | About 10,050 in both |
+
+Allocated bytes for the mixed client call fell 46.82%. The extra reader state costs 24 bytes on the small projected search. Wall-clock samples varied considerably under concurrent host load, so these measurements support no latency claim. The tests exercise synthetic responses and a disposable database. They cannot demonstrate physical device effects, a production proxy's forwarding behavior or delivery to a user's final secret manager.
+
+## Historical review of go-netdisco v0.2.0
 
 The baseline was the local v0.1.2 checkout at `c0ce530`, including in-progress request-status, error-redaction and integration-readiness fixes. The review covers the [79 default operations](operations.md), report discovery and the generic report extension. Public changes are summarized in the [migration table](migration.md).
 

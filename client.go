@@ -1,7 +1,6 @@
 package netdisco
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -64,35 +63,35 @@ type clientConfig struct {
 func New(baseURL string, opts ...Option) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, &requestError{operation: "parse base url", cause: err}
+		return nil, &requestError{operation: "parse base url", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
 	}
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" {
-		return nil, errors.New("netdisco: base url must be an absolute http or https url")
+		return nil, invalidArgument("base url must be an absolute http or https url")
 	}
 	hasExtraURLParts := base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.ForceQuery
 	if hasExtraURLParts {
-		return nil, errors.New("netdisco: base url must not contain credentials, query or fragment")
+		return nil, invalidArgument("base url must not contain credentials, query or fragment")
 	}
 	// A tenant encoded in the base URL would bypass tenant write safeguards.
 	// Check the decoded, normalized suffix without rewriting the proxy prefix.
 	root := path.Clean(base.Path)
 	if strings.HasSuffix(root, "/api/v1") || path.Base(path.Dir(root)) == "t" {
-		return nil, errors.New("netdisco: use the installation root without /api/v1 or /t/{tenant}")
+		return nil, invalidArgument("use the installation root without /api/v1 or /t/{tenant}")
 	}
 	cfg := clientConfig{timeout: defaultTimeout, responseLimit: defaultResponseLimit}
 	for _, opt := range opts {
 		if opt == nil {
-			return nil, errors.New("netdisco: nil option")
+			return nil, invalidArgument("nil option")
 		}
 		if err := opt(&cfg); err != nil {
 			return nil, err
 		}
 	}
 	if cfg.hasCredentials && cfg.hasAPIKey {
-		return nil, errors.New("netdisco: credentials and static api key are mutually exclusive")
+		return nil, invalidArgument("credentials and static api key are mutually exclusive")
 	}
 	if !cfg.hasCredentials && (cfg.loginOptions.Permanent || cfg.loginOptions.TokenACL != "") {
-		return nil, errors.New("netdisco: login options require credentials")
+		return nil, invalidArgument("login options require credentials")
 	}
 	hc := &http.Client{}
 	if cfg.httpClient != nil {
@@ -130,7 +129,7 @@ func WithCredentials(username, password string) Option {
 	return func(c *clientConfig) error {
 		isInvalid := username == "" || password == "" || strings.Contains(username, ":")
 		if isInvalid {
-			return errors.New("netdisco: credentials must be nonempty and username must not contain a colon")
+			return invalidArgument("credentials must be nonempty and username must not contain a colon")
 		}
 		c.username, c.password, c.hasCredentials = username, password, true
 		return nil
@@ -141,7 +140,7 @@ func WithCredentials(username, password string) Option {
 func WithAPIKey(token string) Option {
 	return func(c *clientConfig) error {
 		if err := validateAPIKey(token); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 		}
 		c.apiKey, c.hasAPIKey = token, true
 		return nil
@@ -158,7 +157,7 @@ func WithTenant(tenant string) Option {
 	return func(c *clientConfig) error {
 		isInvalid := tenant == "." || tenant == ".." || strings.ContainsAny(tenant, "/\\\x00\r\n")
 		if isInvalid {
-			return errors.New("netdisco: tenant must be a single path segment")
+			return invalidArgument("tenant must be a single path segment")
 		}
 		c.tenant = tenant
 		return nil
@@ -184,7 +183,7 @@ func WithTenantBodyWrites() Option {
 func WithHTTPClient(client *http.Client) Option {
 	return func(c *clientConfig) error {
 		if client == nil {
-			return errors.New("netdisco: nil http client")
+			return invalidArgument("nil http client")
 		}
 		c.httpClient = client
 		return nil
@@ -195,7 +194,7 @@ func WithHTTPClient(client *http.Client) Option {
 func WithTimeout(timeout time.Duration) Option {
 	return func(c *clientConfig) error {
 		if timeout <= 0 {
-			return errors.New("netdisco: timeout must be positive")
+			return invalidArgument("timeout must be positive")
 		}
 		c.timeout = timeout
 		return nil
@@ -207,7 +206,7 @@ func WithTimeout(timeout time.Duration) Option {
 func WithResponseLimit(bytes int64) Option {
 	return func(c *clientConfig) error {
 		if bytes <= 0 {
-			return errors.New("netdisco: response limit must be positive")
+			return invalidArgument("response limit must be positive")
 		}
 		c.responseLimit = bytes
 		return nil

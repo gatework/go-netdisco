@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"errors"
 	"net/url"
 )
 
@@ -44,7 +43,7 @@ type PortSearchResult struct {
 // Search finds ports by text, MAC, or numeric VLAN. This endpoint is not paged.
 func (s *Ports) Search(ctx context.Context, opts PortSearchOptions) ([]PortSearchResult, error) {
 	if opts.Q == "" {
-		return nil, errors.New("netdisco: port search query is required")
+		return nil, invalidArgument("port search query is required")
 	}
 	query := url.Values{"q": {opts.Q}}
 	setBool(query, "partial", opts.Partial)
@@ -77,7 +76,7 @@ type VLANSearchResult struct {
 // Search returns carrying devices for a VLAN ID or name. It is not paged.
 func (s *VLANs) Search(ctx context.Context, opts VLANSearchOptions) ([]VLANSearchResult, error) {
 	if opts.Q == "" {
-		return nil, errors.New("netdisco: VLAN search query is required")
+		return nil, invalidArgument("VLAN search query is required")
 	}
 	return get[[]VLANSearchResult](ctx, s.owner(), apiPath("search", "vlan"), url.Values{"q": {opts.Q}})
 }

@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"strings"
 )
@@ -61,7 +60,7 @@ func NewPortRef(device netip.Addr, name string) (PortRef, error) {
 		return PortRef{}, err
 	}
 	if strings.TrimSpace(name) == "" {
-		return PortRef{}, errors.New("netdisco: port name is required")
+		return PortRef{}, invalidArgument("port name is required")
 	}
 	return PortRef{device: device, name: name}, nil
 }
@@ -74,7 +73,7 @@ func (ref PortRef) Name() string { return ref.name }
 
 func validateDevice(ip netip.Addr) error {
 	if !ip.IsValid() || ip.Zone() != "" {
-		return errors.New("netdisco: unscoped device IP is required")
+		return invalidArgument("unscoped device IP is required")
 	}
 	return nil
 }
@@ -88,50 +87,54 @@ func deviceObject[T any](ctx context.Context, c *Client, ip netip.Addr, relation
 	if relation != "" {
 		parts = append(parts, relation)
 	}
-	return readObject[T](ctx, c, apiPath(parts...))
+	return get[T](ctx, c, apiPath(parts...), nil)
 }
 
 func portObject[T any](ctx context.Context, c *Client, ref PortRef, relation string) (T, error) {
 	if !ref.device.IsValid() {
 		var zero T
-		return zero, errors.New("netdisco: invalid port reference")
+		return zero, invalidArgument("invalid port reference")
 	}
 	parts := []string{"object", "device", ref.device.String(), "port", ref.name}
 	if relation != "" {
 		parts = append(parts, relation)
 	}
-	return readObject[T](ctx, c, apiPath(parts...))
+	return get[T](ctx, c, apiPath(parts...), nil)
 }
 
-// Singular relations have identifying columns, even for sparse rows. Lists
-// may legitimately be empty. A joined neighbor or master has its own identity.
-func readObject[T any](ctx context.Context, c *Client, path string) (T, error) {
-	result, err := get[T](ctx, c, path, nil)
+func sameDevice(ip netip.Addr, value string) bool {
+	actual, err := netip.ParseAddr(value)
+	return err == nil && actual.Zone() == "" && actual.Unmap() == ip.Unmap()
+}
+
+func (ref PortRef) matches(ip, port string) bool {
+	return sameDevice(ref.device, ip) && port == ref.name
+}
+
+// Decode the complete relation before returning any rows. Identifiers are
+// checked against the path, including each row of a scoped collection.
+func deviceRows[T any](ctx context.Context, c *Client, ip netip.Addr, relation string, owner func(*T) string) ([]T, error) {
+	rows, err := deviceObject[[]T](ctx, c, ip, relation)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-	if !hasIdentity(&result) {
-		var zero T
-		return zero, errors.New("netdisco: object response missing identity")
+	for i := range rows {
+		if !sameDevice(ip, owner(&rows[i])) {
+			return nil, ErrIdentityMismatch
+		}
 	}
-	return result, nil
+	return rows, nil
 }
 
-func hasIdentity(row any) bool {
-	switch obj := row.(type) {
-	case *Device:
-		return obj.IP != ""
-	case *DevicePort:
-		return obj.IP != "" && obj.Port != ""
-	case *DevicePortPower:
-		return obj.IP != "" && obj.Port != ""
-	case *DevicePortProperties:
-		return obj.IP != "" && obj.Port != ""
-	case *DevicePortWireless:
-		return obj.IP != "" && obj.Port != ""
-	case *LastNode:
-		return obj.MAC != ""
-	default:
-		return true
+func portRows[T any](ctx context.Context, c *Client, ref PortRef, relation string, matches func(*T, PortRef) bool) ([]T, error) {
+	rows, err := portObject[[]T](ctx, c, ref, relation)
+	if err != nil {
+		return nil, err
 	}
+	for i := range rows {
+		if !matches(&rows[i], ref) {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
 }

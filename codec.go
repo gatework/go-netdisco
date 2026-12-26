@@ -128,8 +128,15 @@ func (*rejection) UnmarshalJSON([]byte) error {
 }
 
 type tokenGrant struct {
-	Token
-	Error *rejection `json:"error"`
+	APIKey    string     `json:"api_key"`
+	Username  string     `json:"username"`
+	Permanent *bool      `json:"permanent"`
+	TokenACL  string     `json:"token_acl"`
+	Error     *rejection `json:"error"`
+}
+
+func (g tokenGrant) token() Token {
+	return Token{APIKey: g.APIKey, Username: g.Username, Permanent: g.Permanent != nil && *g.Permanent, TokenACL: g.TokenACL}
 }
 
 // deletionResult distinguishes a confirmed zero count from a missing acknowledgment.
@@ -143,12 +150,15 @@ func (r deletionResult) count(err error) (int64, error) {
 		return 0, err
 	}
 	if r.Deleted == nil || *r.Deleted < 0 {
-		return 0, unconfirmed(errors.New("netdisco: missing or invalid deletion count"))
+		return 0, unconfirmed(invalidResponse("missing or invalid deletion count"))
 	}
 	return *r.Deleted, nil
 }
 
 type responseReader struct {
+	// PeekKind in a custom decoder can replace a read failure with a
+	// shape error. Retain the original failure across subsequent reads.
+	readErr   error
 	reader    io.Reader
 	remaining int64
 }
@@ -157,14 +167,21 @@ func (r *responseReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	if r.readErr != nil {
+		return 0, r.readErr
+	}
 	if r.remaining == 0 {
 		var b [1]byte
 		n, err := r.reader.Read(b[:])
 		if n > 0 {
+			r.readErr = ErrResponseTooLarge
 			if err != nil && !errors.Is(err, io.EOF) {
-				return 0, errors.Join(ErrResponseTooLarge, err)
+				r.readErr = errors.Join(r.readErr, err)
 			}
-			return 0, ErrResponseTooLarge
+			return 0, r.readErr
+		}
+		if err != nil && err != io.EOF {
+			r.readErr = err
 		}
 		return 0, err
 	}
@@ -173,6 +190,9 @@ func (r *responseReader) Read(p []byte) (int, error) {
 	}
 	n, err := r.reader.Read(p)
 	r.remaining -= int64(n)
+	if err != nil && err != io.EOF {
+		r.readErr = err
+	}
 	return n, err
 }
 

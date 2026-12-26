@@ -49,10 +49,10 @@ func writeOperations() []writeCase {
 			return err
 		}},
 		{"nodes", true, func(ctx context.Context, c *netdisco.Client) error {
-			return c.Devices.ImportNodes(ctx, ip, []netdisco.NodeImport{{Port: "Gi1", MAC: "synthetic"}})
+			return c.Devices.ImportNodes(ctx, ip, []netdisco.NodeImport{{Port: "Gi1", MAC: "02:00:00:00:00:01"}})
 		}},
 		{"arps", true, func(ctx context.Context, c *netdisco.Client) error {
-			return c.Devices.ImportARPs(ctx, ip, []netdisco.ARPImport{{IP: "synthetic", MAC: "synthetic"}})
+			return c.Devices.ImportARPs(ctx, ip, []netdisco.ARPImport{{IP: netip.MustParseAddr("192.0.2.10"), MAC: "02:00:00:00:00:01"}})
 		}},
 		{"issue", true, func(ctx context.Context, c *netdisco.Client) error {
 			_, err := c.Users.IssueToken(ctx, netdisco.TokenRequest{Username: "user"})

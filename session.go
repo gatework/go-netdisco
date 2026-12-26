@@ -59,7 +59,7 @@ func (c *Client) authentication() *authSession {
 
 func (c *Client) login(ctx context.Context, observed *authSession, force bool) (*authSession, error) {
 	if c.username == "" {
-		return nil, errors.New("netdisco: login requires credentials")
+		return nil, invalidArgument("login requires credentials")
 	}
 	state := &c.auth
 	for {
@@ -154,8 +154,8 @@ func (c *Client) credentialExchange(ctx context.Context, flight *loginFlight) (*
 		return nil, err
 	}
 	if err := validateAPIKey(grant.APIKey); err != nil {
-		return nil, unconfirmed(err)
+		return nil, unconfirmed(invalidResponse("invalid login token"))
 	}
-	candidate.token = grant.Token
+	candidate.token = grant.token()
 	return candidate, nil
 }

@@ -1,8 +1,12 @@
 # Verification records
 
-## 2026-12-25 · v0.2.1 release checks
+## 2026-12-25 · SDK v0.2.1 and v0.3.0 release checks
 
-Compared package export data against v0.2.0 with `apidiff -incompatible`. No incompatible declarations were reported. The patch passed `make check` with Go 1.27.5, unit tests with Go 1.27.0 and all 79 default operations in the disposable Netdisco fixture. No live devices were used. See [migration notes](migration.md) for changes to failure handling and connection reuse.
+- Exported each SDK package with `apidiff` and compared v0.2.0 against v0.2.1, then v0.2.1 against v0.3.0. The patch had no incompatible Go declarations. The second comparison reported `ARPImport.IP`, `NodeIP.VRF` and the promoted `NodeIPSearchResult.VRF`. Behavioral changes require the [separate migration checks](migration.md).
+- Ran the compatibility patch independently from v0.2.0. The v0.2.1 and v0.3.0 candidates each passed `make check`, minimum Go 1.27.0 unit tests and disposable integration coverage of all 79 operations on macOS arm64. The main checks used Go 1.27.5.
+- Tested the gateway with `GOWORK=off` and its published SDK pin. In separate temporary module files, replaced only the SDK with the compatibility and development worktrees. All three variants passed the gateway Netdisco package's race suite. The full gateway Docker test passed with the pin and the v0.3.0 worktree, including 35 typed report shapes with seeded values.
+- Ran shuffled race tests with Go 1.27.3 on Linux arm64 in a container using a temporary vendored gateway build and the v0.3.0 SDK. Compiled the adjacent Motor device package with a temporary SDK replacement. This last check exercised compilation only.
+- No production endpoint, live switch or long-running discovery worker was used. See the [review](review.md) for the scope of allocation measurements and [upstream contract](upstream-contract.md) for operational limits.
 
 ## 2026-12-25 · v0.2.0 release checks
 

@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -53,7 +52,7 @@ func nodeListQuery(active *bool, includes []NodeInclude) (url.Values, error) {
 	values := make([]string, 0, len(includes))
 	for _, include := range includes {
 		if !include.Valid() {
-			return nil, fmt.Errorf("netdisco: unsupported node include %q", include)
+			return nil, fmt.Errorf("%w: unsupported node include %q", ErrInvalidArgument, include)
 		}
 		values = append(values, string(include))
 	}
@@ -72,14 +71,23 @@ func (s *Nodes) OnDevice(ctx context.Context, ip netip.Addr, opts DeviceNodesOpt
 		return nil, err
 	}
 	setBool(query, "port_context", opts.PortContext)
-	return get[[]Node](ctx, s.owner(), apiPath("object", "device", ip.String(), "nodes"), query)
+	rows, err := get[[]Node](ctx, s.owner(), apiPath("object", "device", ip.String(), "nodes"), query)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if !sameDevice(ip, rows[i].Switch) {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
 }
 
 // InVLAN returns node sightings in a numeric VLAN. This route has no port
 // context option and normally returns an empty list for an unknown VLAN.
 func (s *Nodes) InVLAN(ctx context.Context, vlan int, opts NodeListOptions) ([]Node, error) {
-	if vlan < 0 {
-		return nil, errors.New("netdisco: VLAN must not be negative")
+	if !validVLAN(vlan) {
+		return nil, invalidArgument("VLAN must be in 0..4095")
 	}
 	query, err := nodeListQuery(opts.ActiveOnly, opts.Include)
 	if err != nil {

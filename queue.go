@@ -36,7 +36,7 @@ type JobFilter struct {
 
 func (f JobFilter) values() (url.Values, error) {
 	if f.Limit != nil && *f.Limit <= 0 {
-		return nil, errors.New("netdisco: job limit must be positive")
+		return nil, invalidArgument("job limit must be positive")
 	}
 	q := make(url.Values)
 	setInt(q, "limit", f.Limit)
@@ -47,7 +47,7 @@ func (f JobFilter) values() (url.Values, error) {
 		// The upstream Perl truthiness check would silently drop this filter,
 		// potentially broadening a deletion to the entire queue.
 		if field.value == "0" {
-			return nil, fmt.Errorf("netdisco: job filter %s cannot be represented by the server: 0", field.key)
+			return nil, fmt.Errorf("%w: job filter %s cannot be represented by the server: 0", ErrInvalidArgument, field.key)
 		}
 		setString(q, field.key, field.value)
 	}
@@ -90,10 +90,10 @@ type QueueStatus struct {
 func (q *Queue) Status(ctx context.Context, since string) (QueueStatus, error) {
 	if since != "" {
 		if len(since) < 2 || since[0] < '0' || since[0] > '9' || !strings.ContainsRune("mhd", rune(since[len(since)-1])) {
-			return QueueStatus{}, errors.New("netdisco: since must be an integer followed by m, h or d")
+			return QueueStatus{}, invalidArgument("since must be an integer followed by m, h or d")
 		}
 		if _, err := strconv.ParseUint(since[:len(since)-1], 10, 64); err != nil {
-			return QueueStatus{}, fmt.Errorf("netdisco: invalid since duration: %w", err)
+			return QueueStatus{}, fmt.Errorf("%w: invalid since duration: %w", ErrInvalidArgument, err)
 		}
 	}
 	values := make(url.Values)
@@ -120,11 +120,11 @@ func (q *Queue) Jobs(ctx context.Context, filter JobFilter) ([]Job, error) {
 // returned. Ambiguous network/server errors are never retried automatically.
 func (q *Queue) Submit(ctx context.Context, jobs []JobSpec) error {
 	if len(jobs) == 0 {
-		return errors.New("netdisco: at least one job is required")
+		return invalidArgument("at least one job is required")
 	}
 	for i, job := range jobs {
 		if strings.TrimSpace(job.Action) == "" {
-			return fmt.Errorf("netdisco: job %d has no action", i)
+			return fmt.Errorf("%w: job %d has no action", ErrInvalidArgument, i)
 		}
 	}
 	result, err := send[struct {
@@ -137,7 +137,7 @@ func (q *Queue) Submit(ctx context.Context, jobs []JobSpec) error {
 		return err
 	}
 	if result.Success == nil {
-		return unconfirmed(errors.New("netdisco: missing submission acknowledgement"))
+		return unconfirmed(invalidResponse("missing submission acknowledgement"))
 	}
 	if !*result.Success {
 		return errors.New("netdisco: queue submission was not accepted")

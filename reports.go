@@ -74,7 +74,7 @@ func (r *Reports) List(ctx context.Context) ([]ReportInfo, error) {
 		return nil, err
 	}
 	if spec.Paths == nil {
-		return nil, fmt.Errorf("netdisco: Swagger response has no paths object")
+		return nil, invalidResponse("Swagger response has no paths object")
 	}
 	endpoint, err := r.client.endpoint(apiPath("report")+"/", nil)
 	if err != nil {
@@ -122,14 +122,14 @@ func (ref ReportRef) validate() error {
 		value := field.value
 		for {
 			if value == "" || value == "." || value == ".." || !utf8.ValidString(value) || strings.ContainsAny(value, "/\\") || strings.IndexFunc(value, unicode.IsControl) >= 0 {
-				return fmt.Errorf("netdisco: invalid report %s", field.name)
+				return fmt.Errorf("%w: invalid report %s", ErrInvalidArgument, field.name)
 			}
 			if !strings.Contains(value, "%") {
 				break
 			}
 			decoded, err := url.PathUnescape(value)
 			if err != nil {
-				return fmt.Errorf("netdisco: invalid report %s", field.name)
+				return fmt.Errorf("%w: invalid report %s", ErrInvalidArgument, field.name)
 			}
 			value = decoded
 		}

@@ -40,7 +40,7 @@ func (a *Auth) Login(ctx context.Context) (Token, error) {
 		return Token{}, errNoClient
 	}
 	if ctx == nil {
-		return Token{}, errors.New("netdisco: nil context")
+		return Token{}, invalidArgument("nil context")
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
@@ -60,7 +60,7 @@ func (a *Auth) Logout(ctx context.Context) error {
 		return errNoClient
 	}
 	if ctx == nil {
-		return errors.New("netdisco: nil context")
+		return invalidArgument("nil context")
 	}
 	c := a.client
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)

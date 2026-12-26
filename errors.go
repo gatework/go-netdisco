@@ -87,4 +87,4 @@ func dataLoginError(err error) error {
 	return err
 }
 
-var errNoClient = errors.New("netdisco: use New to construct a client")
+var errNoClient = invalidArgument("use New to construct a client")

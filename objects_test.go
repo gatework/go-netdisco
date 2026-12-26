@@ -138,7 +138,7 @@ func TestDeviceImportsAndJobDeletionRequests(t *testing.T) {
 	if err := c.Devices.ImportNodes(t.Context(), netip.MustParseAddr("192.0.2.1"), []netdisco.NodeImport{{Port: "Gi1/0/1", VLAN: 0, MAC: "02:00:00:00:00:01"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Devices.ImportARPs(t.Context(), netip.MustParseAddr("192.0.2.1"), []netdisco.ARPImport{{MAC: "02:00:00:00:00:01", IP: "2001:db8::1", DNS: new("")}}); err != nil {
+	if err := c.Devices.ImportARPs(t.Context(), netip.MustParseAddr("192.0.2.1"), []netdisco.ARPImport{{MAC: "02:00:00:00:00:01", IP: netip.MustParseAddr("2001:db8::1"), DNS: new("")}}); err != nil {
 		t.Fatal(err)
 	}
 	count, err := c.Devices.DeleteJobs(t.Context(), netip.MustParseAddr("192.0.2.1"), netdisco.DeviceJobDeleteOptions{AllowBroaderSkiplist: true, Port: "Gi1/0/1", Action: "macsuck", Status: "queued", Username: "u+a", UserIP: "2001:db8::1", Backend: "backend one"})
@@ -235,11 +235,11 @@ func TestImportValidation(t *testing.T) {
 		}
 		switch req.URL.Path {
 		case "/api/v1/object/device/192.0.2.1/nodes":
-			if string(body) != `[{"port":"p","vlan":0,"mac":"upstream-mac"},{"port":"p2","vlan":-1,"mac":"b"}]` {
+			if string(body) != `[{"port":"p","vlan":0,"mac":"02:00:00:00:00:01"},{"port":"p2","vlan":4095,"mac":"02:00:00:00:00:02"}]` {
 				t.Errorf("nodes %s", body)
 			}
 		case "/api/v1/object/device/192.0.2.1/arps":
-			if string(body) != `[{"mac":"a","ip":"upstream-ip"},{"mac":"b","ip":"other","dns":""}]` {
+			if string(body) != `[{"mac":"02:00:00:00:00:01","ip":"192.0.2.10"},{"mac":"02:00:00:00:00:02","ip":"2001:db8::2","dns":""}]` {
 				t.Errorf("arps %s", body)
 			}
 		default:
@@ -252,7 +252,7 @@ func TestImportValidation(t *testing.T) {
 			t.Errorf("invalid nodes error %v", err)
 		}
 	}
-	for _, rows := range [][]netdisco.ARPImport{nil, {}, {{MAC: "y", IP: "ip"}, {MAC: "z"}}, {{MAC: " ", IP: "ip"}}} {
+	for _, rows := range [][]netdisco.ARPImport{nil, {}, {{MAC: "y", IP: addr}, {MAC: "z"}}, {{MAC: " ", IP: addr}}} {
 		if err := c.Devices.ImportARPs(t.Context(), addr, rows); err == nil || errors.Is(err, netdisco.ErrWriteUnconfirmed) {
 			t.Errorf("invalid ARPs error %v", err)
 		}
@@ -260,10 +260,10 @@ func TestImportValidation(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("partial batch sent")
 	}
-	if err := c.Devices.ImportNodes(t.Context(), addr, []netdisco.NodeImport{{Port: "p", MAC: "upstream-mac"}, {Port: "p2", VLAN: -1, MAC: "b"}}); err != nil {
+	if err := c.Devices.ImportNodes(t.Context(), addr, []netdisco.NodeImport{{Port: "p", MAC: "02:00:00:00:00:01"}, {Port: "p2", VLAN: 4095, MAC: "02:00:00:00:00:02"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Devices.ImportARPs(t.Context(), addr, []netdisco.ARPImport{{MAC: "a", IP: "upstream-ip"}, {MAC: "b", IP: "other", DNS: new("")}}); err != nil {
+	if err := c.Devices.ImportARPs(t.Context(), addr, []netdisco.ARPImport{{MAC: "02:00:00:00:00:01", IP: netip.MustParseAddr("192.0.2.10")}, {MAC: "02:00:00:00:00:02", IP: netip.MustParseAddr("2001:db8::2"), DNS: new("")}}); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 2 {

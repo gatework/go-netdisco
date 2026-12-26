@@ -337,7 +337,7 @@ func TestNodeCollectionPresence(t *testing.T) {
 	if _, err := json.Marshal(netdisco.NodeAddressMatch{}); err == nil {
 		t.Error("invented an address row")
 	}
-	if err := json.Unmarshal([]byte(`{"macs":[{"ip":"192.0.2.2","nbname":null,"future":1}]}`), &result); err != nil {
+	if err := json.Unmarshal([]byte(`{"macs":[{"mac":"02:00:00:00:00:02","ip":"192.0.2.2","nbname":null,"future":1}]}`), &result); err != nil {
 		t.Fatal(err)
 	}
 	rows, ok := result.ByAddress()
@@ -415,6 +415,10 @@ func TestDeviceSearchDoesNotBroadenUnrepresentableFilters(t *testing.T) {
 	t.Parallel()
 	for name, opts := range map[string]netdisco.DeviceSearchOptions{
 		"invalid IP prefix":      {IP: "192.0.2.0/33"},
+		"blank":                  {Q: "   "},
+		"spaced zero":            {Q: " 0 "},
+		"false literal":          {Name: "false"},
+		"blank vendor":           {Vendors: []string{""}},
 		"fuzzy zero":             {Q: "0"},
 		"exact zero":             {Vendors: []string{"", "0"}},
 		"zero with other filter": {Name: "0", Models: []string{"access"}, MatchAll: new(true)},

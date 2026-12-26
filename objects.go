@@ -62,7 +62,7 @@ func NewPortRef(device netip.Addr, name string) (PortRef, error) {
 	if strings.TrimSpace(name) == "" {
 		return PortRef{}, invalidArgument("port name is required")
 	}
-	return PortRef{device: device, name: name}, nil
+	return PortRef{device: device.Unmap(), name: name}, nil
 }
 
 // Device returns the canonical device address.
@@ -118,13 +118,13 @@ func (ref PortRef) matches(ip, port string) bool {
 
 // Decode the complete relation before returning any rows. Identifiers are
 // checked against the path, including each row of a scoped collection.
-func deviceRows[T any](ctx context.Context, c *Client, ip netip.Addr, relation string, owner func(*T) string) ([]T, error) {
+func deviceRows[T any](ctx context.Context, c *Client, ip netip.Addr, relation string, matches func(*T) bool) ([]T, error) {
 	rows, err := deviceObject[[]T](ctx, c, ip, relation)
 	if err != nil {
 		return nil, err
 	}
 	for i := range rows {
-		if !sameDevice(ip, owner(&rows[i])) {
+		if !matches(&rows[i]) {
 			return nil, ErrIdentityMismatch
 		}
 	}

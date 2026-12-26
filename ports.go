@@ -2,13 +2,12 @@ package netdisco
 
 import (
 	"context"
-	"strings"
 )
 
 // Get returns a port by canonical device IP and the unescaped port name.
 func (s *Ports) Get(ctx context.Context, ref PortRef) (DevicePort, error) {
 	row, err := portObject[DevicePort](ctx, s.owner(), ref, "")
-	if err == nil && !ref.matches(row.IP, row.Port) {
+	if err == nil && (!ref.matches(row.IP, row.Port) || !validPortRow(&row)) {
 		return DevicePort{}, ErrIdentityMismatch
 	}
 	return row, err
@@ -16,36 +15,36 @@ func (s *Ports) Get(ctx context.Context, ref PortRef) (DevicePort, error) {
 
 // Nodes returns all node sightings associated with a port.
 func (s *Ports) Nodes(ctx context.Context, ref PortRef) ([]Node, error) {
-	return portRows(ctx, s.owner(), ref, "nodes", func(r *Node, ref PortRef) bool { return ref.matches(r.Switch, r.Port) })
+	return portRows(ctx, s.owner(), ref, "nodes", func(r *Node, ref PortRef) bool { return ref.matches(r.Switch, r.Port) && validSighting(r) })
 }
 
 // ActiveNodes returns only active sightings on a port.
 func (s *Ports) ActiveNodes(ctx context.Context, ref PortRef) ([]Node, error) {
 	return portRows(ctx, s.owner(), ref, "active_nodes", func(r *Node, ref PortRef) bool {
-		return ref.matches(r.Switch, r.Port) && r.matchesActivity(nil)
+		return ref.matches(r.Switch, r.Port) && r.matchesActivity(nil) && validSighting(r)
 	})
 }
 
 // NodesWithAge returns all sightings with a server-formatted age.
 func (s *Ports) NodesWithAge(ctx context.Context, ref PortRef) ([]NodeWithAge, error) {
-	return portRows(ctx, s.owner(), ref, "nodes_with_age", func(r *NodeWithAge, ref PortRef) bool { return ref.matches(r.Switch, r.Port) })
+	return portRows(ctx, s.owner(), ref, "nodes_with_age", func(r *NodeWithAge, ref PortRef) bool { return ref.matches(r.Switch, r.Port) && validSighting(&r.Node) })
 }
 
 // ActiveNodesWithAge returns active sightings with a server-formatted age.
 func (s *Ports) ActiveNodesWithAge(ctx context.Context, ref PortRef) ([]NodeWithAge, error) {
 	return portRows(ctx, s.owner(), ref, "active_nodes_with_age", func(r *NodeWithAge, ref PortRef) bool {
-		return ref.matches(r.Switch, r.Port) && r.matchesActivity(nil)
+		return ref.matches(r.Switch, r.Port) && r.matchesActivity(nil) && validSighting(&r.Node)
 	})
 }
 
 // PortVLANs returns tagged and untagged VLAN associations for a port.
 func (s *Ports) PortVLANs(ctx context.Context, ref PortRef) ([]DevicePortVLAN, error) {
-	return portRows(ctx, s.owner(), ref, "port_vlans", func(r *DevicePortVLAN, ref PortRef) bool { return ref.matches(r.IP, r.Port) })
+	return portRows(ctx, s.owner(), ref, "port_vlans", func(r *DevicePortVLAN, ref PortRef) bool { return ref.matches(r.IP, r.Port) && validVLANID(r.VLAN) })
 }
 
 // VLANs returns the device VLAN records associated with a port.
 func (s *Ports) VLANs(ctx context.Context, ref PortRef) ([]DeviceVLAN, error) {
-	return portRows(ctx, s.owner(), ref, "vlans", func(r *DeviceVLAN, ref PortRef) bool { return sameDevice(ref.device, r.IP) })
+	return portRows(ctx, s.owner(), ref, "vlans", func(r *DeviceVLAN, ref PortRef) bool { return sameDevice(ref.device, r.IP) && validVLANID(r.VLAN) })
 }
 
 // Logs returns port audit entries.
@@ -90,7 +89,7 @@ func (s *Ports) Wireless(ctx context.Context, ref PortRef) (DevicePortWireless, 
 // AggregateMaster returns this member's LAG master. No master yields HTTP 404.
 func (s *Ports) AggregateMaster(ctx context.Context, ref PortRef) (DevicePort, error) {
 	row, err := portObject[DevicePort](ctx, s.owner(), ref, "agg_master")
-	if err == nil && (!sameDevice(ref.device, row.IP) || strings.TrimSpace(row.Port) == "") {
+	if err == nil && (!sameDevice(ref.device, row.IP) || !validPortRow(&row)) {
 		return DevicePort{}, ErrIdentityMismatch
 	}
 	return row, err
@@ -109,7 +108,7 @@ func (s *Ports) Neighbor(ctx context.Context, ref PortRef) (Device, error) {
 // LastNode returns the latest sighting. A port without a sighting yields 404.
 func (s *Ports) LastNode(ctx context.Context, ref PortRef) (LastNode, error) {
 	row, err := portObject[LastNode](ctx, s.owner(), ref, "last_node")
-	if err == nil && (!ref.matches(row.Switch, row.Port) || strings.TrimSpace(row.MAC) == "") {
+	if err == nil && (!ref.matches(row.Switch, row.Port) || !validSighting(&row.Node)) {
 		return LastNode{}, ErrIdentityMismatch
 	}
 	return row, err

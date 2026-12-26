@@ -8,6 +8,7 @@ import (
 	"iter"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -171,9 +172,16 @@ func deviceProjection(fields []DeviceField) (string, error) {
 // With limit and offset it can then fall back to listing every device.
 // Repeated exact selections are arrays, so "0" remains meaningful in them.
 func validateDeviceFilters(query url.Values) error {
-	for _, values := range query {
-		if len(values) == 1 && values[0] == "0" {
-			return invalidArgument("device search cannot represent a single zero filter")
+	for key, values := range query {
+		if len(values) != 1 {
+			continue
+		}
+		value := values[0]
+		if key == "q" {
+			value = strings.TrimSpace(value)
+		}
+		if strings.TrimSpace(value) == "" || value == "0" || value == "false" {
+			return invalidArgument("device search filter would be dropped by the server")
 		}
 	}
 	if mac := query.Get("mac"); mac != "" && !validSearchMAC(mac) {
@@ -212,9 +220,10 @@ func (opts DeviceSearchOptions) query() (url.Values, error) {
 		"vendor": opts.Vendors, "layers": opts.Layers,
 	} {
 		for _, value := range values {
-			if value != "" {
-				query.Add(key, value)
+			if strings.TrimSpace(value) == "" {
+				return nil, invalidArgument("blank device filter")
 			}
+			query.Add(key, value)
 		}
 	}
 	if opts.Q != "" && len(query) != 0 {
@@ -258,12 +267,12 @@ func (s *Devices) Search(ctx context.Context, opts DeviceSearchOptions) ([]Devic
 	if opts.Page != nil {
 		limit = opts.Page.Limit
 	}
-	return s.searchPage(ctx, query, limit)
+	return s.searchPage(ctx, query, limit, make(map[netip.Addr]struct{}))
 }
 
 // The IP filter also matches aliases and prefixes. Every result must identify
 // a device, but its canonical IP need not equal the requested address.
-func (s *Devices) searchPage(ctx context.Context, query url.Values, limit int) ([]DeviceSearchResult, error) {
+func (s *Devices) searchPage(ctx context.Context, query url.Values, limit int, seen map[netip.Addr]struct{}) ([]DeviceSearchResult, error) {
 	rows, err := get[[]DeviceSearchResult](ctx, s.owner(), apiPath("search", "device"), query)
 	if err != nil {
 		return nil, err
@@ -272,9 +281,15 @@ func (s *Devices) searchPage(ctx context.Context, query url.Values, limit int) (
 		return nil, invalidResponse("device search exceeded the requested page size")
 	}
 	for i := range rows {
-		if !validDeviceIP(rows[i].IP) {
+		ip, parseErr := netip.ParseAddr(rows[i].IP)
+		if parseErr != nil || ip.Zone() != "" || rows[i].MAC != nil && !validMAC(*rows[i].MAC) {
 			return nil, ErrIdentityMismatch
 		}
+		ip = ip.Unmap()
+		if _, exists := seen[ip]; exists {
+			return nil, ErrIdentityMismatch
+		}
+		seen[ip] = struct{}{}
 	}
 	return rows, nil
 }
@@ -300,6 +315,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 			yield(DeviceSearchResult{}, queryErr)
 			return
 		}
+		seen := make(map[netip.Addr]struct{})
 		current := page
 		query := cloneQuery(baseQuery)
 		for {
@@ -308,7 +324,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 				return
 			}
 			query.Set("offset", strconv.Itoa(current.Offset))
-			rows, err := s.searchPage(ctx, query, current.Limit)
+			rows, err := s.searchPage(ctx, query, current.Limit, seen)
 			if err != nil {
 				yield(DeviceSearchResult{}, err)
 				return

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+## [0.4.0] - 2026-12-26
+
+- Add `Ports.Observe`, `PortObservation` and explicit current, historical and unknown `Activity` values on sightings and IP bindings.
+- Reject dropped filters, topology VLAN zero, duplicate inventory identities, malformed port and endpoint rows, mismatched job lists and incomplete queue counts. See [migration notes](docs/migration.md).
+
 ## [0.3.1] - 2026-12-25
 
 - Reject device filters that Netdisco can silently discard, including a scalar `"0"` and malformed or zero MACs. Validate IP filters and OSI layer numbers before login.
@@ -98,6 +105,7 @@ worker and synthetic data without collector workers or real devices. See
 [upstream contracts](docs/upstream-contract.md) and
 [local verification](docs/verification.md).
 
+[0.4.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.4.0
 [0.3.1]: https://github.com/gatework/go-netdisco/releases/tag/v0.3.1
 [0.3.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.3.0
 [0.2.1]: https://github.com/gatework/go-netdisco/releases/tag/v0.2.1

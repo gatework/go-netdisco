@@ -44,6 +44,12 @@ Handlers and database result schemas take precedence when Swagger descriptions d
 | Imports | Node imports explicitly send VLAN; omitted worker VLAN defaults to 0 despite the Swagger description. Empty HTTP acknowledgment cannot prove queue insertion or processing. |
 | HTTP retries | One deadline covers at most three business attempts, one default statistics bootstrap and one credential refresh. The initial lazy login is separate. The client never replays an ambiguous result, a body-read failure, a nested transport status or a malformed acknowledgement. |
 
+## Inventory and observation boundaries
+
+The [web hooks](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web.pm) trim fuzzy queries and discard scalar false text. A filtered device page can become an inventory listing. The [neighbor plugin](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/Plugin/Device/Neighbors.pm) skips VLAN filtering for zero.
+
+The [node search plugin](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/Plugin/Search/Node.pm) can return historical bindings through the manufacturer fallback. Inspect activity even when archived rows were not requested. [Port VLAN membership](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/Result/DevicePortVlan.pm) includes the native flag in its key. Keep repeated VLAN numbers with different native flags. The [port timestamp calculation](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/ResultSet/DevicePort.pm) uses uptime ticks. Do not treat lastchange as a collection timestamp.
+
 ## Tenant forwarding and writes
 
 The pinned [tenant route](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web.pm#L716-L727) forwards a request internally. The installed Dancer `Request::forward` copies parameters and headers, but the new request has an empty raw body. The [queue handler](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/API/Queue.pm) treats that as an empty batch. In the two-database fixture, a single discover submission returned success under the lab prefix and produced zero jobs there. The same default-database call produced one. A forwarded ARP import created an arpnip row, which alone cannot prove payload preservation.

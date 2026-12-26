@@ -164,6 +164,9 @@ func (r *NodeAddressMatch) UnmarshalJSON(data []byte) error {
 		if err := decodeJSON(data, &row); err != nil {
 			return err
 		}
+		if !validNetBIOS(&row.NodeNetBIOS, "") {
+			return ErrIdentityMismatch
+		}
 		*r = NodeAddressMatch{netBIOS: &row}
 		return nil
 	}
@@ -179,8 +182,8 @@ func (r *NodeAddressMatch) UnmarshalJSON(data []byte) error {
 	if err := decodeJSON(data, &row.NodeIPSearchResult); err != nil {
 		return err
 	}
-	if row.IP == "" {
-		return errors.New("netdisco: node address match lacks ip or nbname")
+	if !validBinding(&row.NodeIP, "") {
+		return ErrIdentityMismatch
 	}
 	*r = NodeAddressMatch{ip: &row.NodeIPSearchResult}
 	return nil
@@ -252,9 +255,13 @@ func (r *NodeSearchResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if rows.MACs != nil {
 		*r = NodeSearchResult{byAddress: &NodeAddressResult{MACs: rows.MACs}}
 	} else {
-		*r = NodeSearchResult{byMAC: &NodeMACResult{
+		mac := &NodeMACResult{
 			IPs: rows.IPs, Sightings: rows.Sightings, NetBIOS: rows.NetBIOS, Wireless: rows.Wireless, Ports: rows.Ports,
-		}}
+		}
+		if !validMACResult(mac) {
+			return ErrIdentityMismatch
+		}
+		*r = NodeSearchResult{byMAC: mac}
 	}
 	return nil
 }

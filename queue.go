@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -98,7 +99,28 @@ func (q *Queue) Status(ctx context.Context, since string) (QueueStatus, error) {
 	}
 	values := make(url.Values)
 	setString(values, "since", since)
-	return get[QueueStatus](ctx, q.owner(), apiPath("queue", "status"), values)
+	counts, err := get[struct {
+		Queued  *int64 `json:"queued"`
+		Running *int64 `json:"running"`
+		Done    *int64 `json:"done"`
+		Failed  *int64 `json:"failed"`
+		Since   string `json:"since"`
+	}](ctx, q.owner(), apiPath("queue", "status"), values)
+	if err != nil {
+		return QueueStatus{}, err
+	}
+	for _, n := range []*int64{counts.Queued, counts.Running, counts.Done, counts.Failed} {
+		if n == nil || *n < 0 {
+			return QueueStatus{}, invalidResponse("missing or negative queue count")
+		}
+	}
+	if since == "" {
+		since = "all time"
+	}
+	if counts.Since != since {
+		return QueueStatus{}, invalidResponse("unexpected queue window")
+	}
+	return QueueStatus{Queued: *counts.Queued, Running: *counts.Running, Done: *counts.Done, Failed: *counts.Failed, Since: counts.Since}, nil
 }
 
 // Backends returns names reported by the backend skiplist.
@@ -112,7 +134,22 @@ func (q *Queue) Jobs(ctx context.Context, filter JobFilter) ([]Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	return get[[]Job](ctx, q.owner(), apiPath("queue", "jobs"), values)
+	rows, err := get[[]Job](ctx, q.owner(), apiPath("queue", "jobs"), values)
+	if err != nil {
+		return nil, err
+	}
+	if filter.Limit != nil && len(rows) > *filter.Limit {
+		return nil, invalidResponse("job list exceeded requested limit")
+	}
+	seen := make(map[int64]struct{}, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		if _, exists := seen[row.Job]; exists || row.Job <= 0 || !filter.matches(row) {
+			return nil, ErrIdentityMismatch
+		}
+		seen[row.Job] = struct{}{}
+	}
+	return rows, nil
 }
 
 // Submit submits a batch. Success proves the server accepted it, not that a
@@ -150,4 +187,23 @@ func (q *Queue) owner() *Client {
 		return nil
 	}
 	return q.client
+}
+
+func (f JobFilter) matches(row *Job) bool {
+	return matchesJobAddress(f.Device, row.Device) && matchesJobAddress(f.UserIP, row.UserIP) &&
+		matchesJobField(f.Action, row.Action) && matchesJobField(f.Port, row.Port) &&
+		matchesJobField(f.Status, row.Status) && matchesJobField(f.Username, row.Username) &&
+		matchesJobField(f.Backend, row.Backend)
+}
+
+func matchesJobField(want string, got *string) bool {
+	return want == "" || got != nil && want == *got
+}
+
+func matchesJobAddress(want string, got *string) bool {
+	if matchesJobField(want, got) {
+		return true
+	}
+	addr, err := netip.ParseAddr(want)
+	return err == nil && addr.Zone() == "" && got != nil && sameDevice(addr, *got)
 }

@@ -3,6 +3,7 @@ package netdisco
 import (
 	"context"
 	"net/url"
+	"strings"
 )
 
 // PortSearchOptions controls text/MAC or numeric VLAN searches. Omitted booleans
@@ -50,7 +51,16 @@ func (s *Ports) Search(ctx context.Context, opts PortSearchOptions) ([]PortSearc
 	setBool(query, "uplink", opts.Uplink)
 	setBool(query, "descr", opts.Description)
 	setBool(query, "ethernet", opts.Ethernet)
-	return get[[]PortSearchResult](ctx, s.owner(), apiPath("search", "port"), query)
+	rows, err := get[[]PortSearchResult](ctx, s.owner(), apiPath("search", "port"), query)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if !validDeviceIP(r.IP) || strings.TrimSpace(r.Port) == "" || r.PortVLANs != nil && !validVLANID(r.PortVLANs.VLAN) {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
 }
 
 // VLANSearchOptions searches by VLAN ID or name, preserving server wildcard rules.
@@ -78,5 +88,14 @@ func (s *VLANs) Search(ctx context.Context, opts VLANSearchOptions) ([]VLANSearc
 	if opts.Q == "" {
 		return nil, invalidArgument("VLAN search query is required")
 	}
-	return get[[]VLANSearchResult](ctx, s.owner(), apiPath("search", "vlan"), url.Values{"q": {opts.Q}})
+	rows, err := get[[]VLANSearchResult](ctx, s.owner(), apiPath("search", "vlan"), url.Values{"q": {opts.Q}})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if !validDeviceIP(r.IP) || r.VLANs == nil || !validVLANID(r.VLANs.VLAN) {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
 }

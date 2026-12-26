@@ -1,5 +1,17 @@
 # Review of go-netdisco and the Netdisco gateway
 
+## SDK v0.3.1 and gateway v0.6.1
+
+| Reproduced behavior | Regression check |
+| --- | --- |
+| A renewal could replace the token and cookie jar after every caller had canceled but before their goroutines resumed. | `TestLoginCancellationAtResponse` cancels in the transport, with and without a surviving caller. `TestDelegatedLoginDoesNotMarkUnsentWrite` checks the error reported to a data caller. |
+| The [two-device fixture](upstream-contract.md) returned both devices for several unusable filters. A bad row later in a page could go unnoticed. | `TestDeviceSearchDoesNotBroadenUnrepresentableFilters` checks rejection before transport. `TestDeviceSearchValidatesPageBeforeYield` checks both entry points. The gateway tests typed inputs and validates rows after its visible count limit. |
+| An active-only lookup could return an explicitly inactive sighting. An out-of-scope VLAN could appear in a successful result. | `TestActiveNodeRelations` and `TestVLANNodeIdentity` exercise activity, history and textual VLANs. The gateway's `TestInactiveSightings` also checks that location suggestions are suppressed. |
+| A service token could still be delivered after authority changed during the upstream request. A directory rename could cause a false success. | Gateway tests `TestNetdiscoTokenHandoffAuthorization` and `TestServiceTokenPublication` use a local socket, a disposable security database or a stub issuer, and synthetic secrets. |
+| A failed follow-up read hid an acknowledged deletion. | `TestNetdiscoVerifyPreservesDeletionReceipt` checks the receipt and count across a 503, a denial, conflicting data and recovery. The transport sees one DELETE. |
+
+On Go 1.27.5, macOS arm64 and `GOMAXPROCS=2`, six samples of 150 iterations each gave the same median allocation counts as v0.3.0 for `BenchmarkClient/DevicePage100` (453) and `BenchmarkClient/DeviceProjection` (41). Concurrent host load made timing comparisons unreliable.
+
 ## v0.2.1 and v0.3.0
 
 The review follows SDK requests through the managed gateway's permission checks, approval journal, dispatch, verification and local service-token delivery. Both SDK versions preserve Go 1.27 and `Reports.Run[T]`. See [migration costs](migration.md) for the changes that require caller edits.

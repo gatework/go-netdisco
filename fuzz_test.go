@@ -87,7 +87,7 @@ func FuzzWireScalars(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body := `[{"uptime":` + string(quoted) + `}]`
+		body := `[{"ip":"192.0.2.1","uptime":` + string(quoted) + `}]`
 		c := transportClient(t, func(*http.Request) (*http.Response, error) { return fixtureResponse(200, body), nil })
 		opts := netdisco.DeviceSearchOptions{Q: "fixture"}
 		want, parseErr := strconv.ParseInt(value, 10, 64)
@@ -95,7 +95,7 @@ func FuzzWireScalars(f *testing.F) {
 		if (err == nil) != (parseErr == nil) || (err == nil && (len(rows) != 1 || rows[0].Uptime == nil || *rows[0].Uptime != want)) {
 			t.Fatalf("integer %q: %v", value, err)
 		}
-		body = `[{"is_pseudo":` + string(quoted) + `}]`
+		body = `[{"ip":"192.0.2.1","is_pseudo":` + string(quoted) + `}]`
 		rows, err = c.Devices.Search(t.Context(), opts)
 		yes := value == "true" || value == "1"
 		valid := yes || value == "false" || value == "0"

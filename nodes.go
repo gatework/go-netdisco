@@ -76,7 +76,7 @@ func (s *Nodes) OnDevice(ctx context.Context, ip netip.Addr, opts DeviceNodesOpt
 		return nil, err
 	}
 	for i := range rows {
-		if !sameDevice(ip, rows[i].Switch) {
+		if !sameDevice(ip, rows[i].Switch) || !rows[i].matchesActivity(opts.ActiveOnly) {
 			return nil, ErrIdentityMismatch
 		}
 	}
@@ -93,5 +93,30 @@ func (s *Nodes) InVLAN(ctx context.Context, vlan int, opts NodeListOptions) ([]N
 	if err != nil {
 		return nil, err
 	}
-	return get[[]Node](ctx, s.owner(), apiPath("object", "vlan", strconv.Itoa(vlan), "nodes"), query)
+	path := apiPath("object", "vlan", strconv.Itoa(vlan), "nodes")
+	rows, err := get[[]Node](ctx, s.owner(), path, query)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		// The database stores VLANs as text. Compare the numeric value
+		// without changing the spelling callers see.
+		id, err := strconv.ParseUint(rows[i].VLAN, 10, 12)
+		if err != nil || int(id) != vlan {
+			return nil, ErrIdentityMismatch
+		}
+		if !validDeviceIP(rows[i].Switch) || !rows[i].matchesActivity(opts.ActiveOnly) {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
+}
+
+// Active-only is the default on device and VLAN lists. Keep missing activity
+// unknown, but do not accept an explicitly inactive row as a current sighting.
+func (n *Node) matchesActivity(only *bool) bool {
+	if only != nil && !*only {
+		return true
+	}
+	return n.Active == nil || *n.Active
 }

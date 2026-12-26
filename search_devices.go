@@ -2,10 +2,12 @@ package netdisco
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"iter"
 	"math"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -82,7 +84,9 @@ func deviceTableFields() []DeviceField {
 
 // DeviceSearchOptions chooses fuzzy search, field filters, projection and paging.
 // Use either Q or field filters. Combining IP with other filters requires
-// MatchAll set to true. Repeated exact filters are preserved.
+// MatchAll set to true. Repeated exact filters are preserved. A single "0"
+// is not a representable filter. IP accepts an unscoped address or prefix.
+// MAC requires a nonzero 48-bit address. Layers are numbered 1 through 7.
 // SeeAllColumns is the deprecated upstream flag; prefer Fields: {DeviceFieldAll}.
 type DeviceSearchOptions struct {
 	Q             string
@@ -163,6 +167,38 @@ func deviceProjection(fields []DeviceField) (string, error) {
 	return strings.Join(selected, ","), nil
 }
 
+// The Perl handler drops a scalar "0" and discards unparseable MACs.
+// With limit and offset it can then fall back to listing every device.
+// Repeated exact selections are arrays, so "0" remains meaningful in them.
+func validateDeviceFilters(query url.Values) error {
+	for _, values := range query {
+		if len(values) == 1 && values[0] == "0" {
+			return invalidArgument("device search cannot represent a single zero filter")
+		}
+	}
+	if mac := query.Get("mac"); mac != "" && !validSearchMAC(mac) {
+		return invalidArgument("device search requires a nonzero 48-bit MAC")
+	}
+	for _, value := range query["layers"] {
+		layer, err := strconv.ParseUint(value, 10, 8)
+		if err != nil || layer < 1 || layer > 7 {
+			return invalidArgument("device search layer must be in 1..7")
+		}
+	}
+	return validateSubnet(query.Get("ip"), false)
+}
+
+func validSearchMAC(value string) bool {
+	var mac net.HardwareAddr
+	var err error
+	if len(value) == 12 {
+		mac, err = hex.DecodeString(value)
+	} else {
+		mac, err = net.ParseMAC(value)
+	}
+	return err == nil && len(mac) == 6 && mac.String() != "00:00:00:00:00:00"
+}
+
 func (opts DeviceSearchOptions) query() (url.Values, error) {
 	query := make(url.Values)
 	setString(query, "name", opts.Name)
@@ -188,6 +224,9 @@ func (opts DeviceSearchOptions) query() (url.Values, error) {
 		return nil, invalidArgument("IP with other device filters requires matchall=true")
 	}
 	setString(query, "q", opts.Q)
+	if err := validateDeviceFilters(query); err != nil {
+		return nil, err
+	}
 	if len(query) == 0 && opts.Page == nil {
 		return nil, invalidArgument("device search requires a query, filter, or page")
 	}
@@ -215,13 +254,35 @@ func (s *Devices) Search(ctx context.Context, opts DeviceSearchOptions) ([]Devic
 	if err != nil {
 		return nil, err
 	}
-	return get[[]DeviceSearchResult](ctx, s.owner(), apiPath("search", "device"), query)
+	var limit int
+	if opts.Page != nil {
+		limit = opts.Page.Limit
+	}
+	return s.searchPage(ctx, query, limit)
+}
+
+// The IP filter also matches aliases and prefixes. Every result must identify
+// a device, but its canonical IP need not equal the requested address.
+func (s *Devices) searchPage(ctx context.Context, query url.Values, limit int) ([]DeviceSearchResult, error) {
+	rows, err := get[[]DeviceSearchResult](ctx, s.owner(), apiPath("search", "device"), query)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(rows) > limit {
+		return nil, invalidResponse("device search exceeded the requested page size")
+	}
+	for i := range rows {
+		if !validDeviceIP(rows[i].IP) {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
 }
 
 // All lazily visits device search pages, defaulting to 100 records per request.
 // Filters are captured when All is called. It makes no request until iteration
-// starts, does not prefetch, and stops when
-// the consumer breaks, the context ends, or a short page arrives. Offset-based
+// starts. Each page is validated before yielding its first row. Iteration stops
+// when the consumer breaks, the context ends, or a short page arrives. Offset-based
 // pagination is not a snapshot: concurrent server inventory changes may shift it.
 func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[DeviceSearchResult, error] {
 	page := PageOptions{Limit: 100}
@@ -247,7 +308,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 				return
 			}
 			query.Set("offset", strconv.Itoa(current.Offset))
-			rows, err := get[[]DeviceSearchResult](ctx, s.owner(), apiPath("search", "device"), query)
+			rows, err := s.searchPage(ctx, query, current.Limit)
 			if err != nil {
 				yield(DeviceSearchResult{}, err)
 				return

@@ -214,6 +214,11 @@ func TestIntegration(t *testing.T) {
 		if len(vlanNodes) != 3 {
 			t.Fatalf("active VLAN sightings = %d, want 3", len(vlanNodes))
 		}
+		for _, row := range vlanNodes {
+			if row.VLAN != "100" || !isValue(row.Active, true) {
+				t.Fatal("active VLAN response lacks requested membership or activity")
+			}
+		}
 		_, err = reader.Ports.Power(ctx, radio)
 		integrationStatus(t, err, http.StatusNotFound)
 	})

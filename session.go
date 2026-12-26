@@ -9,7 +9,6 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"sync"
-	"sync/atomic"
 )
 
 // Session identity is the generation. Tokens and HTTP configuration are
@@ -31,14 +30,39 @@ type authState struct {
 }
 
 type loginFlight struct {
-	dispatched atomic.Bool
+	dispatched bool
 	generation *authSession
 	done       chan struct{}
 	cancel     context.CancelFunc
-	waiters    int
-	abandoned  bool
+	waiters    map[<-chan struct{}]struct{}
 	session    *authSession
 	err        error
+}
+
+// Each caller has its own timeout context. Its Done channel can close before
+// wait reacquires the lock, so a waiter count alone cannot authorize renewal.
+// Call with authState.mu held.
+func (f *loginFlight) hasWaiter() bool {
+	for done := range f.waiters {
+		select {
+		case <-done:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// Order the handoff to the transport against the last caller leaving.
+// No I/O runs under the session lock.
+func (s *authState) beginLogin(f *loginFlight) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current != f.generation || !f.hasWaiter() {
+		return false
+	}
+	f.dispatched = true
+	return true
 }
 
 func (c *Client) newSession() (*authSession, error) {
@@ -75,7 +99,7 @@ func (c *Client) login(ctx context.Context, observed *authSession, force bool) (
 		flight := state.flight
 		// Logout can replace the session while an earlier login is still
 		// running. Wait for it to finish without joining its result.
-		if flight != nil && (flight.abandoned || flight.generation != current) {
+		if flight != nil && (flight.generation != current || !flight.hasWaiter()) {
 			state.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -86,11 +110,14 @@ func (c *Client) login(ctx context.Context, observed *authSession, force bool) (
 		}
 		if flight == nil {
 			shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
-			flight = &loginFlight{generation: current, done: make(chan struct{}), cancel: cancel}
+			flight = &loginFlight{
+				generation: current, done: make(chan struct{}), cancel: cancel,
+				waiters: make(map[<-chan struct{}]struct{}),
+			}
 			state.flight = flight
 			go c.exchangeLogin(shared, flight)
 		}
-		flight.waiters++
+		flight.waiters[ctx.Done()] = struct{}{}
 		state.mu.Unlock()
 		return state.wait(ctx, flight)
 	}
@@ -103,14 +130,13 @@ func (s *authState) wait(ctx context.Context, flight *loginFlight) (*authSession
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	flight.waiters--
-	if flight.waiters == 0 && s.flight == flight {
-		flight.abandoned = true
+	delete(flight.waiters, ctx.Done())
+	if len(flight.waiters) == 0 && s.flight == flight {
 		flight.cancel()
 	}
 	if err := ctx.Err(); err != nil {
 		err = fmt.Errorf("netdisco: wait for login: %w", err)
-		if flight.dispatched.Load() {
+		if flight.dispatched {
 			err = unconfirmed(err)
 		}
 		return nil, err
@@ -127,7 +153,7 @@ func (c *Client) exchangeLogin(ctx context.Context, flight *loginFlight) {
 		switch {
 		case ctx.Err() != nil:
 			err = unconfirmed(ctx.Err())
-		case flight.abandoned || c.auth.current != flight.generation:
+		case c.auth.current != flight.generation || !flight.hasWaiter():
 			err = unconfirmed(errors.New("netdisco: login superseded"))
 		default:
 			c.auth.current = session
@@ -146,7 +172,7 @@ func (c *Client) credentialExchange(ctx context.Context, flight *loginFlight) (*
 	}
 	data, err := json.Marshal(c.loginOptions)
 	if err != nil {
-		return nil, &requestError{operation: "encode login", cause: err}
+		return nil, &requestError{operation: "encode login", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
 	}
 	spec := requestSpec{method: http.MethodPost, path: "/login", body: data, login: flight}
 	var grant tokenGrant

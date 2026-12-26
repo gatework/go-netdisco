@@ -20,7 +20,7 @@ func TestDeviceSearchProjectionRepeatedFiltersAndNullableData(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if r.URL.Path != "/api/v1/search/device" || q.Get("q") != "core & edge" || q.Get("fields") != "ip,name,device_auth_tag" || q.Get("matchall") != "false" || q.Get("offset") != "0" || q.Get("limit") != "2" {
+		if r.URL.Path != "/api/v1/search/device" || q.Has("q") || q.Get("fields") != "ip,name,device_auth_tag" || q.Get("matchall") != "false" || q.Get("offset") != "0" || q.Get("limit") != "2" {
 			t.Errorf("request = %s", r.URL)
 		}
 		if !reflect.DeepEqual(q["model"], []string{"Model A", "Model&B"}) || !reflect.DeepEqual(q["vendor"], []string{"first", "second"}) {
@@ -32,7 +32,7 @@ func TestDeviceSearchProjectionRepeatedFiltersAndNullableData(t *testing.T) {
 	defer server.Close()
 	c := newClient(t, server.URL)
 	rows, err := c.Devices.Search(t.Context(), netdisco.DeviceSearchOptions{
-		Q: "core & edge", Models: []string{"Model A", "Model&B"}, Vendors: []string{"first", "second"}, MatchAll: new(false),
+		Models: []string{"Model A", "Model&B"}, Vendors: []string{"first", "second"}, MatchAll: new(false),
 		Fields: []netdisco.DeviceField{netdisco.DeviceFieldName, netdisco.DeviceFieldAuthTag}, Page: &netdisco.PageOptions{Limit: 2},
 	})
 	if err != nil || len(rows) != 1 {

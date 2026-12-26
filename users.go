@@ -45,26 +45,29 @@ func (u *Users) List(ctx context.Context) ([]User, error) {
 // The server must confirm the requested username before the token is returned.
 func (u *Users) IssueToken(ctx context.Context, request TokenRequest) (Token, error) {
 	if strings.TrimSpace(request.Username) == "" {
-		return Token{}, errors.New("netdisco: username is required")
+		return Token{}, invalidArgument("username is required")
 	}
 	grant, err := send[tokenGrant](ctx, u.owner(), http.MethodPost, apiPath("user"), nil, request)
 	if err != nil {
 		return Token{}, err
 	}
 	if err := validateAPIKey(grant.APIKey); err != nil {
-		return Token{}, unconfirmed(err)
+		return Token{}, unconfirmed(invalidResponse("invalid token grant"))
 	}
 	if grant.Username != request.Username {
-		return Token{}, unconfirmed(errors.New("netdisco: token grant did not confirm the requested username"))
+		return Token{}, unconfirmed(ErrIdentityMismatch)
 	}
-	return grant.Token, nil
+	if grant.Permanent == nil {
+		return Token{}, unconfirmed(invalidResponse("missing token permanence"))
+	}
+	return grant.token(), nil
 }
 
 // RevokeToken explicitly revokes a user's token in the default authentication
 // database. It requires api_admin and confirmation of the requested username.
 func (u *Users) RevokeToken(ctx context.Context, username string) error {
 	if strings.TrimSpace(username) == "" {
-		return errors.New("netdisco: username is required")
+		return invalidArgument("username is required")
 	}
 	request := struct {
 		Username string `json:"username"`
@@ -81,13 +84,13 @@ func (u *Users) RevokeToken(ctx context.Context, username string) error {
 		return err
 	}
 	if result.Revoked == nil {
-		return unconfirmed(errors.New("netdisco: missing revocation acknowledgement"))
+		return unconfirmed(invalidResponse("missing revocation acknowledgement"))
 	}
 	if !*result.Revoked {
 		return errors.New("netdisco: token revocation was not confirmed")
 	}
 	if result.Username != username {
-		return unconfirmed(errors.New("netdisco: token revocation did not confirm the requested username"))
+		return unconfirmed(ErrIdentityMismatch)
 	}
 	return nil
 }

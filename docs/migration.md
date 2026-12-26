@@ -1,5 +1,43 @@
 # Migrating go-netdisco
 
+## From v0.2.1 to v0.3.0
+
+The root import path, Go 1.27 minimum and `Reports.Run[T]` stay unchanged. Upgrade and test the patch line separately before moving callers to v0.3.0.
+
+| Area | Migration cost | Required change |
+| --- | --- | --- |
+| ARP import builders | Compile-time change at each construction site | Parse `ARPImport.IP` with `netip.ParseAddr`. Reject invalid or zoned addresses before enqueuing. |
+| Node IP consumers | Compile-time change at each string comparison or assignment | Apply the same change to promoted `NodeIPSearchResult.VRF`. Handle `NodeIP.VRF == nil` as unknown, `*VRF == ""` as the default VRF, and other strings as named VRFs. |
+| Device queries | Review mixed options in saved searches and clients | Choose fuzzy `Q` or explicit field filters. Set `MatchAll: new(true)` when combining IP with a field. Run separate queries and merge by canonical IP for a union. |
+| Test doubles and proxies | Contract change | Return the requested object keys on every row. Include all account role flags, token ACL, permanence and a null or eight-byte hint on lists. Return `permanent` on token grants. |
+| Error policy | Review retry and reconciliation handlers | Inspect `ErrWriteUnconfirmed` first. `ErrInvalidArgument` is local. `ErrInvalidResponse` covers malformed data. `ErrIdentityMismatch` also matches `ErrInvalidResponse`. No retry is implied. |
+
+An import builder can parse a caller-supplied address without panicking.
+
+```go
+ip, err := netip.ParseAddr(input)
+if err != nil {
+    return err
+}
+return client.Devices.ImportARPs(ctx, device, []netdisco.ARPImport{
+    {IP: ip, MAC: "02:00:00:00:00:01", DNS: new("")},
+})
+```
+
+Each entry needs a 48-bit MAC. Node imports require a nonblank port and VLAN in 0..4095. Zero is sent explicitly. For ARP imports, omit `DNS` to leave it unspecified or use `new("")` for an explicit empty name. Dates use an ordered `YYYY-MM-DD to YYYY-MM-DD` range. Address reports accept bare IP addresses or CIDR prefixes.
+
+Replace `DeviceSearchOptions{Q: "edge", Vendors: []string{"lab"}}` with one of the following, depending on intent. A fuzzy search and a name filter have different semantics.
+
+```go
+fuzzy := netdisco.DeviceSearchOptions{Q: "edge"}
+byName := netdisco.DeviceSearchOptions{
+    Name: "edge", Vendors: []string{"lab"}, MatchAll: new(true),
+}
+byIP := netdisco.DeviceSearchOptions{
+    IP: "192.0.2.10", Vendors: []string{"lab"}, MatchAll: new(true),
+}
+```
+
 ## From v0.2.0 to v0.2.1
 
 Existing callers keep the same public signatures, Go version and module path. Budget for an additional connection during logout with a standard HTTP transport. Custom transports own their retry policy. Do not resubmit a failed logout without checking the result. Pass `*Client` to loggers and keep explicit JSON serialization of credentials out of logs. A delayed read decoder may still finish its work after cancellation, but its result is discarded.

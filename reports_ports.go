@@ -121,6 +121,9 @@ func (r *Reports) PortUtilization(ctx context.Context, opts *PortUtilizationOpti
 // A nil vlan leaves VLAN membership unrestricted.
 func (r *Reports) PortsWithMultipleNodes(ctx context.Context, vlan *int) ([]PortMultipleNodesRow, error) {
 	q := url.Values{}
+	if vlan != nil && !validVLAN(*vlan) {
+		return nil, invalidArgument("VLAN must be in 0..4095")
+	}
 	setInt(q, "vlan", vlan)
 	return r.Run[PortMultipleNodesRow](ctx, reportPortsWithMultipleNodes.ref(), q)
 }

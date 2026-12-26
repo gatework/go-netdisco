@@ -20,7 +20,7 @@ func TestObjectReadRoutes(t *testing.T) {
 		name, path, body string
 		call             func(*netdisco.Client) error
 	}{
-		{"Devices.Get", "/api/v1/object/device/{ip}", `{"ip":"192.0.2.2"}`, func(c *netdisco.Client) error { _, err := c.Devices.Get(ctx, addr); return err }},
+		{"Devices.Get", "/api/v1/object/device/{ip}", `{"ip":"2001:0db8::1"}`, func(c *netdisco.Client) error { _, err := c.Devices.Get(ctx, addr); return err }},
 		{"Devices.IPs", "/api/v1/object/device/{ip}/device_ips", `[]`, func(c *netdisco.Client) error { _, err := c.Devices.IPs(ctx, addr); return err }},
 		{"Devices.Modules", "/api/v1/object/device/{ip}/modules", `[]`, func(c *netdisco.Client) error { _, err := c.Devices.Modules(ctx, addr); return err }},
 		{"Devices.Neighbors", "/api/v1/object/device/{ip}/neighbors", `{"data":{"nodes":[],"links":[]}}`, func(c *netdisco.Client) error {
@@ -31,21 +31,21 @@ func TestObjectReadRoutes(t *testing.T) {
 			_, err := c.Nodes.OnDevice(ctx, addr, netdisco.DeviceNodesOptions{})
 			return err
 		}},
-		{"Ports.Get", "/api/v1/object/device/{ip}/port/{port}", `{"ip":"192.0.2.1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.Get(ctx, ref); return err }},
+		{"Ports.Get", "/api/v1/object/device/{ip}/port/{port}", `{"ip":"2001:db8::1","port":"Gi1/0/1"}`, func(c *netdisco.Client) error { _, err := c.Ports.Get(ctx, ref); return err }},
 		{"Ports.ActiveNodes", "/api/v1/object/device/{ip}/port/{port}/active_nodes", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.ActiveNodes(ctx, ref); return err }},
 		{"Ports.ActiveNodesWithAge", "/api/v1/object/device/{ip}/port/{port}/active_nodes_with_age", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.ActiveNodesWithAge(ctx, ref); return err }},
-		{"Ports.AggregateMaster", "/api/v1/object/device/{ip}/port/{port}/agg_master", `{"ip":"192.0.2.1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.AggregateMaster(ctx, ref); return err }},
-		{"Ports.LastNode", "/api/v1/object/device/{ip}/port/{port}/last_node", `{"mac":"synthetic"}`, func(c *netdisco.Client) error { _, err := c.Ports.LastNode(ctx, ref); return err }},
+		{"Ports.AggregateMaster", "/api/v1/object/device/{ip}/port/{port}/agg_master", `{"ip":"2001:db8::1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.AggregateMaster(ctx, ref); return err }},
+		{"Ports.LastNode", "/api/v1/object/device/{ip}/port/{port}/last_node", `{"switch":"2001:db8::1","port":"Gi1/0/1","mac":"02:00:00:00:00:01"}`, func(c *netdisco.Client) error { _, err := c.Ports.LastNode(ctx, ref); return err }},
 		{"Ports.Logs", "/api/v1/object/device/{ip}/port/{port}/logs", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.Logs(ctx, ref); return err }},
 		{"Ports.Neighbor", "/api/v1/object/device/{ip}/port/{port}/neighbor", `{"ip":"192.0.2.2"}`, func(c *netdisco.Client) error { _, err := c.Ports.Neighbor(ctx, ref); return err }},
 		{"Ports.Nodes", "/api/v1/object/device/{ip}/port/{port}/nodes", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.Nodes(ctx, ref); return err }},
 		{"Ports.NodesWithAge", "/api/v1/object/device/{ip}/port/{port}/nodes_with_age", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.NodesWithAge(ctx, ref); return err }},
 		{"Ports.PortVLANs", "/api/v1/object/device/{ip}/port/{port}/port_vlans", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.PortVLANs(ctx, ref); return err }},
-		{"Ports.Power", "/api/v1/object/device/{ip}/port/{port}/power", `{"ip":"192.0.2.1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.Power(ctx, ref); return err }},
-		{"Ports.Properties", "/api/v1/object/device/{ip}/port/{port}/properties", `{"ip":"192.0.2.1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.Properties(ctx, ref); return err }},
+		{"Ports.Power", "/api/v1/object/device/{ip}/port/{port}/power", `{"ip":"2001:db8::1","port":"Gi1/0/1"}`, func(c *netdisco.Client) error { _, err := c.Ports.Power(ctx, ref); return err }},
+		{"Ports.Properties", "/api/v1/object/device/{ip}/port/{port}/properties", `{"ip":"2001:db8::1","port":"Gi1/0/1"}`, func(c *netdisco.Client) error { _, err := c.Ports.Properties(ctx, ref); return err }},
 		{"Ports.SSIDs", "/api/v1/object/device/{ip}/port/{port}/ssid", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.SSIDs(ctx, ref); return err }},
 		{"Ports.VLANs", "/api/v1/object/device/{ip}/port/{port}/vlans", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.VLANs(ctx, ref); return err }},
-		{"Ports.Wireless", "/api/v1/object/device/{ip}/port/{port}/wireless", `{"ip":"192.0.2.1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.Wireless(ctx, ref); return err }},
+		{"Ports.Wireless", "/api/v1/object/device/{ip}/port/{port}/wireless", `{"ip":"2001:db8::1","port":"Gi1/0/1"}`, func(c *netdisco.Client) error { _, err := c.Ports.Wireless(ctx, ref); return err }},
 		{"Devices.PortVLANs", "/api/v1/object/device/{ip}/port_vlans", `[]`, func(c *netdisco.Client) error { _, err := c.Devices.PortVLANs(ctx, addr); return err }},
 		{"Devices.Ports", "/api/v1/object/device/{ip}/ports", `[]`, func(c *netdisco.Client) error { _, err := c.Devices.Ports(ctx, addr); return err }},
 		{"Devices.PowerModules", "/api/v1/object/device/{ip}/power_modules", `[]`, func(c *netdisco.Client) error { _, err := c.Devices.PowerModules(ctx, addr); return err }},

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0] - 2026-12-25
+
+- Change `ARPImport.IP` to `netip.Addr` and `NodeIP.VRF` to `*string`. See [migration costs and examples](docs/migration.md).
+- Reject ambiguous device queries and invalid import data, VLANs, dates and subnet values before I/O.
+- Add `ErrInvalidArgument`, `ErrInvalidResponse` and `ErrIdentityMismatch`. Reject mismatched resource identities, incomplete user records and grants without a permanence flag.
+- Stream node-search envelopes and retain the original response size or read failure across JSON lookahead.
+
 ## [0.2.1] - 2026-12-25
 
 - Reject missing hosts before opening a connection and check read cancellation after decoding.

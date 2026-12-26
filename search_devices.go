@@ -81,7 +81,8 @@ func deviceTableFields() []DeviceField {
 }
 
 // DeviceSearchOptions chooses fuzzy search, field filters, projection and paging.
-// Field filters take precedence over Q. Repeated exact filters are preserved.
+// Use either Q or field filters. Combining IP with other filters requires
+// MatchAll set to true. Repeated exact filters are preserved.
 // SeeAllColumns is the deprecated upstream flag; prefer Fields: {DeviceFieldAll}.
 type DeviceSearchOptions struct {
 	Q             string
@@ -135,7 +136,7 @@ func deviceProjection(fields []DeviceField) (string, error) {
 	}
 	for _, field := range fields {
 		if !field.Valid() {
-			return "", fmt.Errorf("netdisco: unsupported device field %q", field)
+			return "", fmt.Errorf("%w: unsupported device field %q", ErrInvalidArgument, field)
 		}
 	}
 	if len(fields) == 1 && fields[0] == DeviceFieldAll {
@@ -164,7 +165,6 @@ func deviceProjection(fields []DeviceField) (string, error) {
 
 func (opts DeviceSearchOptions) query() (url.Values, error) {
 	query := make(url.Values)
-	setString(query, "q", opts.Q)
 	setString(query, "name", opts.Name)
 	setString(query, "location", opts.Location)
 	setString(query, "dns", opts.DNS)
@@ -181,8 +181,15 @@ func (opts DeviceSearchOptions) query() (url.Values, error) {
 			}
 		}
 	}
+	if opts.Q != "" && len(query) != 0 {
+		return nil, invalidArgument("q cannot be combined with device filters")
+	}
+	if opts.IP != "" && len(query) > 1 && (opts.MatchAll == nil || !*opts.MatchAll) {
+		return nil, invalidArgument("IP with other device filters requires matchall=true")
+	}
+	setString(query, "q", opts.Q)
 	if len(query) == 0 && opts.Page == nil {
-		return nil, errors.New("netdisco: device search requires a query, filter, or page")
+		return nil, invalidArgument("device search requires a query, filter, or page")
 	}
 	setBool(query, "matchall", opts.MatchAll)
 	setBool(query, "seeallcolumns", opts.SeeAllColumns)
@@ -193,7 +200,7 @@ func (opts DeviceSearchOptions) query() (url.Values, error) {
 	setString(query, "fields", projection)
 	if opts.Page != nil {
 		if opts.Page.Limit <= 0 || opts.Page.Offset < 0 {
-			return nil, errors.New("netdisco: device page requires a positive limit and nonnegative offset")
+			return nil, invalidArgument("device page requires a positive limit and nonnegative offset")
 		}
 		query.Set("limit", strconv.Itoa(opts.Page.Limit))
 		query.Set("offset", strconv.Itoa(opts.Page.Offset))
@@ -225,7 +232,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 	baseQuery, queryErr := opts.query()
 	return func(yield func(DeviceSearchResult, error) bool) {
 		if ctx == nil {
-			yield(DeviceSearchResult{}, errors.New("netdisco: context is required"))
+			yield(DeviceSearchResult{}, invalidArgument("context is required"))
 			return
 		}
 		if queryErr != nil {

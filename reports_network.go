@@ -2,8 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"fmt"
-	"net/netip"
 	"net/url"
 )
 
@@ -88,12 +86,15 @@ func (r *Reports) IPInventory(ctx context.Context, opts *IPInventoryOptions) ([]
 	q := url.Values{}
 	if opts != nil {
 		if opts.Limit != nil && *opts.Limit < 1 {
-			return nil, fmt.Errorf("netdisco: IP inventory limit must be positive")
+			return nil, invalidArgument("IP inventory limit must be positive")
 		}
-		if opts.Never != nil && *opts.Never && isIPv6Subnet(opts.Subnet) {
-			return nil, fmt.Errorf("netdisco: unused address inventory requires IPv4")
+		if err := validateSubnet(opts.Subnet, opts.Never != nil && *opts.Never); err != nil {
+			return nil, err
 		}
 		setString(q, "subnet", opts.Subnet)
+		if err := validateDateRange(opts.DateRange); err != nil {
+			return nil, err
+		}
 		setString(q, "daterange", opts.DateRange)
 		setBool(q, "age_invert", opts.AgeInvert)
 		setBool(q, "never", opts.Never)
@@ -114,7 +115,13 @@ type SubnetUtilizationOptions struct {
 func (r *Reports) SubnetUtilization(ctx context.Context, opts *SubnetUtilizationOptions) ([]SubnetUtilizationRow, error) {
 	q := url.Values{}
 	if opts != nil {
+		if err := validateSubnet(opts.Subnet, false); err != nil {
+			return nil, err
+		}
 		setString(q, "subnet", opts.Subnet)
+		if err := validateDateRange(opts.DateRange); err != nil {
+			return nil, err
+		}
 		setString(q, "daterange", opts.DateRange)
 		setBool(q, "age_invert", opts.AgeInvert)
 	}
@@ -143,14 +150,4 @@ func (r *Reports) DiscoveredNodes(ctx context.Context, opts *DiscoveredNodesOpti
 		setBool(q, "matchall", opts.MatchAll)
 	}
 	return r.Run[DiscoveredNodeRow](ctx, reportDiscoveredNodes.ref(), q)
-}
-
-// Avoid the pinned server's silent fallback to 0.0.0.0/32 for IPv6 + Never.
-// Leave other forms of subnet input to Netdisco.
-func isIPv6Subnet(subnet string) bool {
-	if prefix, err := netip.ParsePrefix(subnet); err == nil {
-		return prefix.Addr().Is6()
-	}
-	addr, _ := netip.ParseAddr(subnet)
-	return addr.Is6()
 }

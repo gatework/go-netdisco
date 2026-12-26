@@ -2,8 +2,8 @@ package netdisco
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -19,9 +19,14 @@ type NodeImport struct {
 
 // ARPImport is one ARP or IPv6 neighbor entry. DNS is optional.
 type ARPImport struct {
-	MAC string  `json:"mac"`
-	IP  string  `json:"ip"`
-	DNS *string `json:"dns,omitzero"`
+	MAC string     `json:"mac"`
+	IP  netip.Addr `json:"ip"`
+	DNS *string    `json:"dns,omitzero"`
+}
+
+func validMAC(value string) bool {
+	addr, err := net.ParseMAC(value)
+	return err == nil && len(addr) == 6
 }
 
 // ImportNodes submits forwarding entries to the macsuck queue route. A nil
@@ -32,11 +37,11 @@ func (s *Devices) ImportNodes(ctx context.Context, ip netip.Addr, entries []Node
 		return err
 	}
 	if len(entries) == 0 {
-		return errors.New("netdisco: at least one node entry is required")
+		return invalidArgument("at least one node entry is required")
 	}
 	for i, entry := range entries {
-		if strings.TrimSpace(entry.Port) == "" || strings.TrimSpace(entry.MAC) == "" {
-			return fmt.Errorf("netdisco: node entry %d requires port and MAC", i)
+		if strings.TrimSpace(entry.Port) == "" || !validVLAN(entry.VLAN) || !validMAC(entry.MAC) {
+			return fmt.Errorf("%w: node entry %d requires a port, VLAN in 0..4095 and 48-bit MAC", ErrInvalidArgument, i)
 		}
 	}
 	_, err := send[emptyAck](ctx, s.owner(), http.MethodPut, apiPath("object", "device", ip.String(), "nodes"), nil, entries)
@@ -50,11 +55,11 @@ func (s *Devices) ImportARPs(ctx context.Context, ip netip.Addr, entries []ARPIm
 		return err
 	}
 	if len(entries) == 0 {
-		return errors.New("netdisco: at least one arp entry is required")
+		return invalidArgument("at least one arp entry is required")
 	}
 	for i, entry := range entries {
-		if strings.TrimSpace(entry.IP) == "" || strings.TrimSpace(entry.MAC) == "" {
-			return fmt.Errorf("netdisco: arp entry %d requires ip and MAC", i)
+		if !entry.IP.IsValid() || entry.IP.Zone() != "" || entry.IP.Unmap().IsUnspecified() || entry.IP.Unmap().IsMulticast() || !validMAC(entry.MAC) {
+			return fmt.Errorf("%w: arp entry %d requires a unicast IP and 48-bit MAC", ErrInvalidArgument, i)
 		}
 	}
 	_, err := send[emptyAck](ctx, s.owner(), http.MethodPut, apiPath("object", "device", ip.String(), "arps"), nil, entries)

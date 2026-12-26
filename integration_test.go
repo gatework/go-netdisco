@@ -511,8 +511,8 @@ func TestIntegration(t *testing.T) {
 			{Port: radio.Name(), VLAN: 0, MAC: secondMAC},
 		}))
 		integrationOK(t, admin.Devices.ImportARPs(ctx, addr, []netdisco.ARPImport{
-			{MAC: mac, IP: "198.51.100.99", DNS: new("fixture-99.invalid")},
-			{MAC: secondMAC, IP: "2001:db8::98"},
+			{MAC: mac, IP: netip.MustParseAddr("198.51.100.99"), DNS: new("fixture-99.invalid")},
+			{MAC: secondMAC, IP: netip.MustParseAddr("2001:db8::98")},
 		}))
 		// The API exposes the original raw body as the worker's subaction.
 		// Check actual stored tuples, including explicit zero and omitted DNS.

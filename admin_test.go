@@ -137,7 +137,7 @@ func TestUsersTokenACLAndRevocation(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/users" && r.Method == http.MethodGet {
-			_, _ = fmt.Fprint(w, `[{"username":"operator","admin":1,"port_control":0,"token_hint":null,"token_acl":"","fullname":null}]`)
+			_, _ = fmt.Fprint(w, `[{"username":"operator","admin":1,"port_control":0,"ldap":0,"radius":0,"tacacs":0,"token_auth_only":1,"token_permanent":0,"token_hint":null,"token_acl":"","fullname":null}]`)
 			return
 		}
 		if r.URL.Path != "/api/v1/user" || r.Method != http.MethodPost {

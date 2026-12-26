@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -78,11 +77,11 @@ func deleteSelected(ctx context.Context, c *Client, path string, opts JobDeleteO
 		return 0, err
 	}
 	if len(query) == 0 {
-		return 0, errors.New("netdisco: empty deletion filter, use Clear or ClearJobs")
+		return 0, invalidArgument("empty deletion filter, use Clear or ClearJobs")
 	}
 	jobOnly := opts.Port != "" || opts.Status != "" || opts.Username != "" || opts.UserIP != ""
 	if jobOnly && !opts.AllowBroaderSkiplist {
-		return 0, errors.New("netdisco: job-only filters require AllowBroaderSkiplist")
+		return 0, invalidArgument("job-only filters require AllowBroaderSkiplist")
 	}
 	return deleteJobs(ctx, c, path, query)
 }

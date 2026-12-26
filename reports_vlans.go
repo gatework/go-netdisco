@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 )
 
@@ -84,6 +83,9 @@ func (r *Reports) DeviceVLANCount(ctx context.Context) ([]DeviceVLANCountRow, er
 // threshold uses the server's default of one.
 func (r *Reports) PortsWithMostVLANs(ctx context.Context, threshold *int) ([]PortVLANCountRow, error) {
 	q := url.Values{}
+	if threshold != nil && *threshold < 0 {
+		return nil, invalidArgument("VLAN threshold must not be negative")
+	}
 	setInt(q, "threshold", threshold)
 	return r.Run[PortVLANCountRow](ctx, reportPortsWithMostVLANs.ref(), q)
 }
@@ -117,7 +119,7 @@ func (r *Reports) UnusedVLANs(ctx context.Context, opts *UnusedVLANsOptions) ([]
 
 func (r *Reports) vlanList(ctx context.Context, id reportID, chunkSize *int, since string) ([]DeviceVLANListRow, error) {
 	if chunkSize != nil && *chunkSize < 1 {
-		return nil, fmt.Errorf("netdisco: VLAN report chunk size must be positive")
+		return nil, invalidArgument("VLAN report chunk size must be positive")
 	}
 	q := url.Values{}
 	setInt(q, "chunk_size", chunkSize)

@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -10,53 +9,57 @@ import (
 
 // Get returns a device by its canonical IP, including its optional PoE summary.
 func (s *Devices) Get(ctx context.Context, ip netip.Addr) (Device, error) {
-	return deviceObject[Device](ctx, s.owner(), ip, "")
+	row, err := deviceObject[Device](ctx, s.owner(), ip, "")
+	if err == nil && !sameDevice(ip, row.IP) {
+		return Device{}, ErrIdentityMismatch
+	}
+	return row, err
 }
 
 // IPs returns the device's interface addresses.
 func (s *Devices) IPs(ctx context.Context, ip netip.Addr) ([]DeviceIP, error) {
-	return deviceObject[[]DeviceIP](ctx, s.owner(), ip, "device_ips")
+	return deviceRows(ctx, s.owner(), ip, "device_ips", func(r *DeviceIP) string { return r.IP })
 }
 
 // VLANs returns the VLANs known by a device.
 func (s *Devices) VLANs(ctx context.Context, ip netip.Addr) ([]DeviceVLAN, error) {
-	return deviceObject[[]DeviceVLAN](ctx, s.owner(), ip, "vlans")
+	return deviceRows(ctx, s.owner(), ip, "vlans", func(r *DeviceVLAN) string { return r.IP })
 }
 
 // Ports returns the device's ports.
 func (s *Devices) Ports(ctx context.Context, ip netip.Addr) ([]DevicePort, error) {
-	return deviceObject[[]DevicePort](ctx, s.owner(), ip, "ports")
+	return deviceRows(ctx, s.owner(), ip, "ports", func(r *DevicePort) string { return r.IP })
 }
 
 // Modules returns the device's inventory modules.
 func (s *Devices) Modules(ctx context.Context, ip netip.Addr) ([]DeviceModule, error) {
-	return deviceObject[[]DeviceModule](ctx, s.owner(), ip, "modules")
+	return deviceRows(ctx, s.owner(), ip, "modules", func(r *DeviceModule) string { return r.IP })
 }
 
 // PortVLANs returns tagged and untagged port VLAN associations.
 func (s *Devices) PortVLANs(ctx context.Context, ip netip.Addr) ([]DevicePortVLAN, error) {
-	return deviceObject[[]DevicePortVLAN](ctx, s.owner(), ip, "port_vlans")
+	return deviceRows(ctx, s.owner(), ip, "port_vlans", func(r *DevicePortVLAN) string { return r.IP })
 }
 
 // WirelessPorts returns radio settings for a device's wireless ports.
 func (s *Devices) WirelessPorts(ctx context.Context, ip netip.Addr) ([]DevicePortWireless, error) {
-	return deviceObject[[]DevicePortWireless](ctx, s.owner(), ip, "wireless_ports")
+	return deviceRows(ctx, s.owner(), ip, "wireless_ports", func(r *DevicePortWireless) string { return r.IP })
 }
 
 // SSIDs returns all SSID/BSSID records on a device.
 func (s *Devices) SSIDs(ctx context.Context, ip netip.Addr) ([]DevicePortSSID, error) {
-	return deviceObject[[]DevicePortSSID](ctx, s.owner(), ip, "ssids")
+	return deviceRows(ctx, s.owner(), ip, "ssids", func(r *DevicePortSSID) string { return r.IP })
 }
 
 // PoweredPorts returns ports with recorded PoE capability.
 func (s *Devices) PoweredPorts(ctx context.Context, ip netip.Addr) ([]DevicePortPower, error) {
-	return deviceObject[[]DevicePortPower](ctx, s.owner(), ip, "powered_ports")
+	return deviceRows(ctx, s.owner(), ip, "powered_ports", func(r *DevicePortPower) string { return r.IP })
 }
 
 // PowerModules returns power modules with their calculated port statistics.
 // The server can return an empty list for both missing data and query failure.
 func (s *Devices) PowerModules(ctx context.Context, ip netip.Addr) ([]DevicePowerModule, error) {
-	return deviceObject[[]DevicePowerModule](ctx, s.owner(), ip, "power_modules")
+	return deviceRows(ctx, s.owner(), ip, "power_modules", func(r *DevicePowerModule) string { return r.IP })
 }
 
 // NeighborScope selects the server's topology traversal.
@@ -92,17 +95,21 @@ func (s *Devices) Neighbors(ctx context.Context, ip netip.Addr, opts NeighborOpt
 		return NeighborMap{}, err
 	}
 	if opts.Scope != NeighborDefault && !opts.Scope.Valid() {
-		return NeighborMap{}, fmt.Errorf("netdisco: invalid neighbor scope %q", opts.Scope)
+		return NeighborMap{}, fmt.Errorf("%w: invalid neighbor scope %q", ErrInvalidArgument, opts.Scope)
 	}
 	if opts.Hops != nil && *opts.Hops < 1 {
-		return NeighborMap{}, errors.New("netdisco: neighbor hops must be positive")
+		return NeighborMap{}, invalidArgument("neighbor hops must be positive")
 	}
-	if opts.VLAN != nil && *opts.VLAN < 0 {
-		return NeighborMap{}, errors.New("netdisco: VLAN must not be negative")
+	if opts.VLAN != nil && !validVLAN(*opts.VLAN) {
+		return NeighborMap{}, invalidArgument("VLAN must be in 0..4095")
 	}
 	query := make(url.Values)
 	setString(query, "scope", string(opts.Scope))
 	setInt(query, "hops", opts.Hops)
 	setInt(query, "vlan", opts.VLAN)
-	return get[NeighborMap](ctx, s.owner(), apiPath("object", "device", ip.String(), "neighbors"), query)
+	result, err := get[NeighborMap](ctx, s.owner(), apiPath("object", "device", ip.String(), "neighbors"), query)
+	if err == nil && result.CenterNode != nil && !sameDevice(ip, *result.CenterNode) {
+		return NeighborMap{}, ErrIdentityMismatch
+	}
+	return result, err
 }

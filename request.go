@@ -36,7 +36,7 @@ func execute[T any](ctx context.Context, c *Client, spec requestSpec, body any) 
 		return zero, errNoClient
 	}
 	if ctx == nil {
-		return zero, errors.New("netdisco: nil context")
+		return zero, invalidArgument("nil context")
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -49,7 +49,7 @@ func execute[T any](ctx context.Context, c *Client, spec requestSpec, body any) 
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return zero, &requestError{operation: "encode request body", cause: err}
+			return zero, &requestError{operation: "encode request body", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
 		}
 		spec.body = data
 	}
@@ -66,7 +66,7 @@ func execute[T any](ctx context.Context, c *Client, spec requestSpec, body any) 
 		if spec.allowNull {
 			return zero, nil
 		}
-		return zero, spec.failure(errors.New("netdisco: unexpected null response"))
+		return zero, spec.failure(invalidResponse("unexpected null response"))
 	}
 	return *result, nil
 }
@@ -89,7 +89,7 @@ func (c *Client) dataRequest(ctx context.Context, spec requestSpec, out any) err
 		var stats *struct{}
 		status, err = c.request(ctx, session, probe, &stats)
 		if err == nil && stats == nil {
-			return errors.New("netdisco: null statistics during tenant bootstrap")
+			return invalidResponse("null statistics during tenant bootstrap")
 		}
 		if err == nil || (status == http.StatusNotFound) {
 			status, err = c.request(ctx, session, spec, out)
@@ -171,7 +171,13 @@ func (c *Client) request(ctx context.Context, session *authSession, spec request
 		return resp.StatusCode, err
 	}
 	limited := &responseReader{reader: resp.Body, remaining: c.responseLimit}
-	if err := json.UnmarshalRead(limited, out, wireOptions); err != nil {
+	err = json.UnmarshalRead(limited, out, wireOptions)
+	if limited.readErr != nil {
+		err = limited.readErr
+	} else if err != nil {
+		err = fmt.Errorf("%w: %w", ErrInvalidResponse, err)
+	}
+	if err != nil {
 		return resp.StatusCode, spec.failure(&requestError{operation: "decode " + spec.method + " " + spec.path, cause: err})
 	}
 	return resp.StatusCode, nil

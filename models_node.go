@@ -44,7 +44,8 @@ type LastNode struct {
 	OUI *string `json:"oui"`
 }
 
-// NodeIP associates a node's MAC with an IP and VRF.
+// NodeIP associates a node's MAC with an IP and VRF. A nil VRF means
+// unknown or absent. An empty string denotes the default routing table.
 type NodeIP struct {
 	MAC               string     `json:"mac"`
 	IP                string     `json:"ip"`
@@ -54,7 +55,7 @@ type NodeIP struct {
 	TimeLast          *string    `json:"time_last"`
 	SeenOnRouterFirst JSONFields `json:"seen_on_router_first"`
 	SeenOnRouterLast  JSONFields `json:"seen_on_router_last"`
-	VRF               string     `json:"vrf"`
+	VRF               *string    `json:"vrf"`
 }
 
 // NodeNetBIOS is cached NetBIOS data for a MAC address.

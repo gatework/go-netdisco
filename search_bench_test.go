@@ -33,7 +33,10 @@ func BenchmarkNodeSearchDecode(b *testing.B) {
 // wire conversion. The transport serves a fresh body without a network hop.
 func BenchmarkClient(b *testing.B) {
 	const netbios = `{"mac":"02:00:00:00:00:02","ip":null,"nbname":"PC","active":"1"}`
-	const device = `{"ip":"192.0.2.1","name":"leaf","is_pseudo":"0","tags":["access"]}`
+	devices := make([]string, 100)
+	for i := range devices {
+		devices[i] = `{"ip":"192.0.2.` + strconv.Itoa(i+1) + `","name":"leaf","is_pseudo":"0","tags":["access"]}`
+	}
 	const report = `{"ip":"192.0.2.1","vlans":"42"}`
 	array := func(row string, size int) string {
 		return "[" + strings.TrimSuffix(strings.Repeat(row+",", size), ",") + "]"
@@ -46,7 +49,7 @@ func BenchmarkClient(b *testing.B) {
 			_, err := c.Nodes.Search(b.Context(), netdisco.NodeSearchOptions{Q: "fixture"})
 			return err
 		}},
-		{"DevicePage100", array(device, 100), func(c *netdisco.Client) error {
+		{"DevicePage100", "[" + strings.Join(devices, ",") + "]", func(c *netdisco.Client) error {
 			_, err := c.Devices.Search(b.Context(), netdisco.DeviceSearchOptions{
 				Fields: []netdisco.DeviceField{netdisco.DeviceFieldName, netdisco.DeviceFieldTags, netdisco.DeviceFieldIsPseudo},
 				Page:   &netdisco.PageOptions{Limit: 100},

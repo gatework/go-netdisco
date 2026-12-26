@@ -1,5 +1,15 @@
 # Migrating go-netdisco
 
+## From v0.3.1 to v0.4.0
+
+Existing method signatures are unchanged. Update transport fixtures and callers for these stricter checks.
+
+- Omit filters intentionally for a complete inventory scan. A blank value, scalar `"false"` or fuzzy `" 0 "` can lose a filter upstream. Set `NeighborOptions.VLAN` to nil for no VLAN restriction. A zero value is still supported by node import.
+- `Devices.All` retains one canonical IP per visited device. A repeated IP, even in mapped IPv4 form, aborts before yielding the conflicting page. Stage results until traversal completes before replacing a durable inventory.
+- `NewPortRef` unmaps IPv4-mapped addresses. Supply the full MAC, switch address, exact port and original numeric VLAN text on sightings. Related IP rows require a matching MAC and valid IP. A nil VRF means unknown. The empty string selects the default table. Include the native and egress-tag flags on port VLAN rows.
+- Use `Ports.Observe` to read relationships and check the activity of each sighting and binding independently. Use `Ports.Nodes` for history. A current flag alone provides no freshness guarantee.
+- Queue responses must include nonnegative counts and the requested window (`"all time"` for an omitted window). Each listed job requires a distinct positive ID and every requested filter must match its row. A queue count cannot establish a device-side outcome.
+
 ## From v0.3.0 to v0.3.1
 
 No exported signatures change. Check saved device searches and HTTP fixtures.

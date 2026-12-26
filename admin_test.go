@@ -32,7 +32,7 @@ func TestQueueContract(t *testing.T) {
 				if r.URL.Query().Get("limit") != "5" || r.URL.Query().Get("device") != "2001:db8::1" || r.URL.Query().Get("port") != "Gi1/0/1" {
 					t.Errorf("incorrect job filter: %v", r.URL.Query())
 				}
-				_, _ = fmt.Fprint(w, `[{"job":9007199254740993,"device":null,"debug":1,"duration":"00:00:02","entered_stamp":"2026-11-07 12:00:00"}]`)
+				_, _ = fmt.Fprint(w, `[{"job":9007199254740993,"device":"2001:0db8::1","port":"Gi1/0/1","debug":1,"duration":"00:00:02","entered_stamp":"2026-11-07 12:00:00"}]`)
 			case http.MethodPost:
 				data, err := io.ReadAll(r.Body)
 				if err != nil {
@@ -70,7 +70,7 @@ func TestQueueContract(t *testing.T) {
 		t.Fatalf("backends = %v, %v", backends, err)
 	}
 	jobs, err := c.Queue.Jobs(t.Context(), netdisco.JobFilter{Limit: new(5), Device: "2001:db8::1", Port: "Gi1/0/1"})
-	if err != nil || len(jobs) != 1 || jobs[0].Job != 9007199254740993 || jobs[0].Device != nil || jobs[0].Debug == nil || !*jobs[0].Debug || jobs[0].Duration == nil {
+	if err != nil || len(jobs) != 1 || jobs[0].Job != 9007199254740993 || jobs[0].Device == nil || jobs[0].Debug == nil || !*jobs[0].Debug || jobs[0].Duration == nil {
 		t.Fatalf("jobs = %+v, %v", jobs, err)
 	}
 	if err := c.Queue.Submit(t.Context(), []netdisco.JobSpec{{Action: "plugin/custom", Extra: `{"key":"value"}`}}); err != nil {

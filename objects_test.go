@@ -282,7 +282,7 @@ func TestVLANNodeIdentity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			body := `[{"switch":"192.0.2.1","vlan":"100"},{"switch":"192.0.2.2","vlan":"` + tc.vlan + `"}]`
+			body := `[{"mac":"02:00:00:00:00:01","port":"Gi1","switch":"192.0.2.1","vlan":"100"},{"mac":"02:00:00:00:00:02","port":"Gi2","switch":"192.0.2.2","vlan":"` + tc.vlan + `"}]`
 			c := transportClient(t, func(*http.Request) (*http.Response, error) {
 				return fixtureResponse(200, body), nil
 			})
@@ -301,7 +301,7 @@ func TestVLANNodeIdentity(t *testing.T) {
 func TestActiveNodeRelations(t *testing.T) {
 	t.Parallel()
 	ref := mustPort(t, "192.0.2.1", "Gi1")
-	const body = `[{"switch":"192.0.2.1","port":"Gi1","vlan":"100","active":false}]`
+	const body = `[{"mac":"02:00:00:00:00:01","switch":"192.0.2.1","port":"Gi1","vlan":"100","active":false}]`
 	c := transportClient(t, func(*http.Request) (*http.Response, error) {
 		return fixtureResponse(200, body), nil
 	})

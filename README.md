@@ -4,10 +4,29 @@ A Go client for [Netdisco 2.117002](https://github.com/netdisco/netdisco/tree/29
 
 **v0.3.0 changes the types of `ARPImport.IP` and `NodeIP.VRF`.** Use v0.2.1 for a source-compatible patch that includes the tenant replay fix. The [migration table](docs/migration.md) covers resource identifiers, node results and write safety. See the [operation matrix](docs/operations.md) for each route, input, result and role.
 
+## Port observations
+
+`Ports.Observe(ctx, ref)` combines the device, port, properties, aggregate master, neighbor, VLAN membership and active-only sightings with IP bindings. A missing optional relation yields nil. A failed read or identity conflict rejects the observation. The component reads share a deadline and can reflect different collection times.
+
+```go
+obs, err := client.Ports.Observe(ctx, ref)
+if err != nil {
+    return err
+}
+for _, n := range obs.Nodes {
+    if n.Activity() == netdisco.ActivityCurrent {
+        // Check n.TimeLast and each IP's own activity, VRF and timestamp.
+        fmt.Println(n.Port, n.MAC, n.VLAN)
+    }
+}
+```
+
+See the [migration notes](docs/migration.md) for stricter inventory and queue checks.
+
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.3.1
+go get github.com/gatework/go-netdisco@v0.4.0
 ```
 
 ```go

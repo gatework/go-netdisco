@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -76,7 +77,7 @@ func (s *Nodes) OnDevice(ctx context.Context, ip netip.Addr, opts DeviceNodesOpt
 		return nil, err
 	}
 	for i := range rows {
-		if !sameDevice(ip, rows[i].Switch) || !rows[i].matchesActivity(opts.ActiveOnly) {
+		if !sameDevice(ip, rows[i].Switch) || !rows[i].matchesList(opts.ActiveOnly, opts.Include) {
 			return nil, ErrIdentityMismatch
 		}
 	}
@@ -101,11 +102,11 @@ func (s *Nodes) InVLAN(ctx context.Context, vlan int, opts NodeListOptions) ([]N
 	for i := range rows {
 		// The database stores VLANs as text. Compare the numeric value
 		// without changing the spelling callers see.
-		id, err := strconv.ParseUint(rows[i].VLAN, 10, 12)
-		if err != nil || int(id) != vlan {
+		id, ok := nodeVLAN(rows[i].VLAN)
+		if !ok || id != vlan {
 			return nil, ErrIdentityMismatch
 		}
-		if !validDeviceIP(rows[i].Switch) || !rows[i].matchesActivity(opts.ActiveOnly) {
+		if !rows[i].matchesList(opts.ActiveOnly, opts.Include) {
 			return nil, ErrIdentityMismatch
 		}
 	}
@@ -114,9 +115,15 @@ func (s *Nodes) InVLAN(ctx context.Context, vlan int, opts NodeListOptions) ([]N
 
 // Active-only is the default on device and VLAN lists. Keep missing activity
 // unknown, but do not accept an explicitly inactive row as a current sighting.
-func (n *Node) matchesActivity(only *bool) bool {
+func (n Node) matchesActivity(only *bool) bool {
 	if only != nil && !*only {
 		return true
 	}
 	return n.Active == nil || *n.Active
+}
+
+func (n Node) matchesList(active *bool, includes []NodeInclude) bool {
+	return n.matchesActivity(active) && validSighting(&n) &&
+		(n.IPs != nil || !slices.Contains(includes, NodeIncludeIPs)) &&
+		(n.Wireless != nil || !slices.Contains(includes, NodeIncludeWireless))
 }

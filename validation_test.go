@@ -194,7 +194,7 @@ func TestARPImportRejectsInvalidAddressBeforeIO(t *testing.T) {
 func TestNodeVRF(t *testing.T) {
 	t.Parallel()
 	c := transportClient(t, func(*http.Request) (*http.Response, error) {
-		return fixtureResponse(200, `{"ips":[{"ip":"192.0.2.1"},{"vrf":null},{"vrf":""},{"vrf":"blue"}]}`), nil
+		return fixtureResponse(200, `{"ips":[{"mac":"02:00:00:00:00:02","ip":"192.0.2.1"},{"mac":"02:00:00:00:00:02","ip":"192.0.2.2","vrf":null},{"mac":"02:00:00:00:00:02","ip":"192.0.2.3","vrf":""},{"mac":"02:00:00:00:00:02","ip":"192.0.2.4","vrf":"blue"}]}`), nil
 	})
 	result, err := c.Nodes.Search(t.Context(), netdisco.NodeSearchOptions{Q: "02:00:00:00:00:02"})
 	row, ok := result.ByMAC()
@@ -206,7 +206,7 @@ func TestNodeVRF(t *testing.T) {
 		t.Error("missing, default and named VRFs were not preserved")
 	}
 
-	const matches = `{"macs":[{"ip":"192.0.2.1"},{"ip":"192.0.2.2","vrf":null},{"ip":"192.0.2.3","vrf":""},{"ip":"192.0.2.4","vrf":"blue"}]}`
+	const matches = `{"macs":[{"mac":"02:00:00:00:00:02","ip":"192.0.2.1"},{"mac":"02:00:00:00:00:02","ip":"192.0.2.2","vrf":null},{"mac":"02:00:00:00:00:02","ip":"192.0.2.3","vrf":""},{"mac":"02:00:00:00:00:02","ip":"192.0.2.4","vrf":"blue"}]}`
 	if err := result.UnmarshalJSON([]byte(matches)); err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,7 @@ func TestObjectReadRoutes(t *testing.T) {
 		{"Ports.ActiveNodes", "/api/v1/object/device/{ip}/port/{port}/active_nodes", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.ActiveNodes(ctx, ref); return err }},
 		{"Ports.ActiveNodesWithAge", "/api/v1/object/device/{ip}/port/{port}/active_nodes_with_age", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.ActiveNodesWithAge(ctx, ref); return err }},
 		{"Ports.AggregateMaster", "/api/v1/object/device/{ip}/port/{port}/agg_master", `{"ip":"2001:db8::1","port":"Gi1/0/2"}`, func(c *netdisco.Client) error { _, err := c.Ports.AggregateMaster(ctx, ref); return err }},
-		{"Ports.LastNode", "/api/v1/object/device/{ip}/port/{port}/last_node", `{"switch":"2001:db8::1","port":"Gi1/0/1","mac":"02:00:00:00:00:01"}`, func(c *netdisco.Client) error { _, err := c.Ports.LastNode(ctx, ref); return err }},
+		{"Ports.LastNode", "/api/v1/object/device/{ip}/port/{port}/last_node", `{"switch":"2001:db8::1","port":"Gi1/0/1","vlan":"100","mac":"02:00:00:00:00:01"}`, func(c *netdisco.Client) error { _, err := c.Ports.LastNode(ctx, ref); return err }},
 		{"Ports.Logs", "/api/v1/object/device/{ip}/port/{port}/logs", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.Logs(ctx, ref); return err }},
 		{"Ports.Neighbor", "/api/v1/object/device/{ip}/port/{port}/neighbor", `{"ip":"192.0.2.2"}`, func(c *netdisco.Client) error { _, err := c.Ports.Neighbor(ctx, ref); return err }},
 		{"Ports.Nodes", "/api/v1/object/device/{ip}/port/{port}/nodes", `[]`, func(c *netdisco.Client) error { _, err := c.Ports.Nodes(ctx, ref); return err }},

@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"strings"
 )
 
 // Get returns a device by its canonical IP, including its optional PoE summary.
 func (s *Devices) Get(ctx context.Context, ip netip.Addr) (Device, error) {
 	row, err := deviceObject[Device](ctx, s.owner(), ip, "")
-	if err == nil && !sameDevice(ip, row.IP) {
+	if err == nil && (!sameDevice(ip, row.IP) || row.MAC != nil && !validMAC(*row.MAC)) {
 		return Device{}, ErrIdentityMismatch
 	}
 	return row, err
@@ -18,48 +19,52 @@ func (s *Devices) Get(ctx context.Context, ip netip.Addr) (Device, error) {
 
 // IPs returns the device's interface addresses.
 func (s *Devices) IPs(ctx context.Context, ip netip.Addr) ([]DeviceIP, error) {
-	return deviceRows(ctx, s.owner(), ip, "device_ips", func(r *DeviceIP) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "device_ips", func(r *DeviceIP) bool { return sameDevice(ip, r.IP) && validDeviceIP(r.Alias) })
 }
 
 // VLANs returns the VLANs known by a device.
 func (s *Devices) VLANs(ctx context.Context, ip netip.Addr) ([]DeviceVLAN, error) {
-	return deviceRows(ctx, s.owner(), ip, "vlans", func(r *DeviceVLAN) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "vlans", func(r *DeviceVLAN) bool { return sameDevice(ip, r.IP) && validVLANID(r.VLAN) })
 }
 
 // Ports returns the device's ports.
 func (s *Devices) Ports(ctx context.Context, ip netip.Addr) ([]DevicePort, error) {
-	return deviceRows(ctx, s.owner(), ip, "ports", func(r *DevicePort) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "ports", func(r *DevicePort) bool { return sameDevice(ip, r.IP) && validPortRow(r) })
 }
 
 // Modules returns the device's inventory modules.
 func (s *Devices) Modules(ctx context.Context, ip netip.Addr) ([]DeviceModule, error) {
-	return deviceRows(ctx, s.owner(), ip, "modules", func(r *DeviceModule) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "modules", func(r *DeviceModule) bool { return sameDevice(ip, r.IP) })
 }
 
 // PortVLANs returns tagged and untagged port VLAN associations.
 func (s *Devices) PortVLANs(ctx context.Context, ip netip.Addr) ([]DevicePortVLAN, error) {
-	return deviceRows(ctx, s.owner(), ip, "port_vlans", func(r *DevicePortVLAN) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "port_vlans", func(r *DevicePortVLAN) bool {
+		return sameDevice(ip, r.IP) && validVLANID(r.VLAN) && strings.TrimSpace(r.Port) != ""
+	})
 }
 
 // WirelessPorts returns radio settings for a device's wireless ports.
 func (s *Devices) WirelessPorts(ctx context.Context, ip netip.Addr) ([]DevicePortWireless, error) {
-	return deviceRows(ctx, s.owner(), ip, "wireless_ports", func(r *DevicePortWireless) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "wireless_ports", func(r *DevicePortWireless) bool { return sameDevice(ip, r.IP) && strings.TrimSpace(r.Port) != "" })
 }
 
 // SSIDs returns all SSID/BSSID records on a device.
 func (s *Devices) SSIDs(ctx context.Context, ip netip.Addr) ([]DevicePortSSID, error) {
-	return deviceRows(ctx, s.owner(), ip, "ssids", func(r *DevicePortSSID) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "ssids", func(r *DevicePortSSID) bool {
+		return sameDevice(ip, r.IP) && strings.TrimSpace(r.Port) != "" && validMAC(r.BSSID)
+	})
 }
 
 // PoweredPorts returns ports with recorded PoE capability.
 func (s *Devices) PoweredPorts(ctx context.Context, ip netip.Addr) ([]DevicePortPower, error) {
-	return deviceRows(ctx, s.owner(), ip, "powered_ports", func(r *DevicePortPower) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "powered_ports", func(r *DevicePortPower) bool { return sameDevice(ip, r.IP) && strings.TrimSpace(r.Port) != "" })
 }
 
 // PowerModules returns power modules with their calculated port statistics.
 // The server can return an empty list for both missing data and query failure.
 func (s *Devices) PowerModules(ctx context.Context, ip netip.Addr) ([]DevicePowerModule, error) {
-	return deviceRows(ctx, s.owner(), ip, "power_modules", func(r *DevicePowerModule) string { return r.IP })
+	return deviceRows(ctx, s.owner(), ip, "power_modules", func(r *DevicePowerModule) bool { return sameDevice(ip, r.IP) })
 }
 
 // NeighborScope selects the server's topology traversal.
@@ -82,7 +87,7 @@ func (s NeighborScope) Valid() bool {
 }
 
 // NeighborOptions controls the topology query. Omitted scope and hops default
-// to depth and one hop. VLAN limits the returned devices, not necessarily links.
+// to depth and one hop. A supplied VLAN must be positive and limits devices, not necessarily links.
 type NeighborOptions struct {
 	Scope NeighborScope
 	Hops  *int
@@ -100,8 +105,8 @@ func (s *Devices) Neighbors(ctx context.Context, ip netip.Addr, opts NeighborOpt
 	if opts.Hops != nil && *opts.Hops < 1 {
 		return NeighborMap{}, invalidArgument("neighbor hops must be positive")
 	}
-	if opts.VLAN != nil && !validVLAN(*opts.VLAN) {
-		return NeighborMap{}, invalidArgument("VLAN must be in 0..4095")
+	if opts.VLAN != nil && (*opts.VLAN == 0 || !validVLAN(*opts.VLAN)) {
+		return NeighborMap{}, invalidArgument("VLAN must be in 1..4095")
 	}
 	query := make(url.Values)
 	setString(query, "scope", string(opts.Scope))

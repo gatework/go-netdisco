@@ -32,6 +32,7 @@ type authState struct {
 
 type loginFlight struct {
 	dispatched atomic.Bool
+	generation *authSession
 	done       chan struct{}
 	cancel     context.CancelFunc
 	waiters    int
@@ -72,7 +73,9 @@ func (c *Client) login(ctx context.Context, observed *authSession, force bool) (
 			return current, nil
 		}
 		flight := state.flight
-		if flight != nil && flight.abandoned {
+		// Logout can replace the session while an earlier login is still
+		// running. Wait for it to finish without joining its result.
+		if flight != nil && (flight.abandoned || flight.generation != current) {
 			state.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -83,9 +86,9 @@ func (c *Client) login(ctx context.Context, observed *authSession, force bool) (
 		}
 		if flight == nil {
 			shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.timeout)
-			flight = &loginFlight{done: make(chan struct{}), cancel: cancel}
+			flight = &loginFlight{generation: current, done: make(chan struct{}), cancel: cancel}
 			state.flight = flight
-			go c.exchangeLogin(shared, flight, current)
+			go c.exchangeLogin(shared, flight)
 		}
 		flight.waiters++
 		state.mu.Unlock()
@@ -115,7 +118,7 @@ func (s *authState) wait(ctx context.Context, flight *loginFlight) (*authSession
 	return flight.session, flight.err
 }
 
-func (c *Client) exchangeLogin(ctx context.Context, flight *loginFlight, observed *authSession) {
+func (c *Client) exchangeLogin(ctx context.Context, flight *loginFlight) {
 	defer flight.cancel()
 	session, err := c.credentialExchange(ctx, flight)
 	c.auth.mu.Lock()
@@ -124,7 +127,7 @@ func (c *Client) exchangeLogin(ctx context.Context, flight *loginFlight, observe
 		switch {
 		case ctx.Err() != nil:
 			err = unconfirmed(ctx.Err())
-		case flight.abandoned || c.auth.current != observed:
+		case flight.abandoned || c.auth.current != flight.generation:
 			err = unconfirmed(errors.New("netdisco: login superseded"))
 		default:
 			c.auth.current = session

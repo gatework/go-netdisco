@@ -1,5 +1,15 @@
 # Migrating go-netdisco
 
+## From v0.2.0 to v0.2.1
+
+Existing callers keep the same public signatures, Go version and module path. Budget for an additional connection during logout with a standard HTTP transport. Custom transports own their retry policy. Do not resubmit a failed logout without checking the result. Pass `*Client` to loggers and keep explicit JSON serialization of credentials out of logs. A delayed read decoder may still finish its work after cancellation, but its result is discarded.
+
+Keep the installation root and proxy prefix in `New`, for example `netdisco.New("https://example.org/proxy", netdisco.WithTenant("lab"))`. Remove trailing `/api/v1` and `/t/{tenant}` from existing URLs, including encoded forms. Tenant body writes remain disabled by default.
+
+Successful `Users.IssueToken` and `Users.RevokeToken` responses must contain the exact requested username, as returned by 2.117002. Update mocks accordingly. A missing or mismatched identity returns `ErrWriteUnconfirmed`. Inspect the account before making another request. Basic login has no such username requirement.
+
+Error bodies larger than 4096 bytes satisfy `errors.Is(err, netdisco.ErrResponseTooLarge)` and preserve `HTTPError`. Incomplete 401 responses and incomplete tenant bootstrap 404 responses never trigger another business attempt. Calls started after logout wait for an older login to finish before obtaining a new session.
+
 ## From v0.1.2 to v0.2.0
 
 The module path, Go 1.27 minimum, `New`, grouped services and the generic `Reports.Run[T]` signature stay in place. This is a direct v0 migration. Old call signatures have no compatibility aliases.

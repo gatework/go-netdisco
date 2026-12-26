@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
 
-compose up -d --wait --wait-timeout 180
+compose up -d --wait --wait-timeout 300
 version=$(compose exec -T web netdisco-env perl -MApp::Netdisco -e 'print $App::Netdisco::VERSION')
 if [ "$version" != 2.117002 ]; then
     echo "Expected Netdisco 2.117002, got $version" >&2

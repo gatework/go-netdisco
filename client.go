@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -57,19 +58,26 @@ type clientConfig struct {
 }
 
 // New validates configuration without network I/O. baseURL is the installation
-// root including any proxy prefix, excluding /api/v1. No auth option means
+// root including any proxy prefix, excluding /api/v1 and /t/{tenant}. Use
+// WithTenant to select a tenant and apply its write safeguards. No auth option means
 // unauthenticated access (e.g. a server configured with no_auth).
 func New(baseURL string, opts ...Option) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, &requestError{operation: "parse base url", cause: err}
 	}
-	if (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
+	if (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" {
 		return nil, errors.New("netdisco: base url must be an absolute http or https url")
 	}
 	hasExtraURLParts := base.User != nil || base.RawQuery != "" || base.Fragment != "" || base.ForceQuery
 	if hasExtraURLParts {
 		return nil, errors.New("netdisco: base url must not contain credentials, query or fragment")
+	}
+	// A tenant encoded in the base URL would bypass tenant write safeguards.
+	// Check the decoded, normalized suffix without rewriting the proxy prefix.
+	root := path.Clean(base.Path)
+	if strings.HasSuffix(root, "/api/v1") || path.Base(path.Dir(root)) == "t" {
+		return nil, errors.New("netdisco: use the installation root without /api/v1 or /t/{tenant}")
 	}
 	cfg := clientConfig{timeout: defaultTimeout, responseLimit: defaultResponseLimit}
 	for _, opt := range opts {
@@ -171,6 +179,8 @@ func WithTenantBodyWrites() Option {
 // WithHTTPClient borrows the transport and timeout. New copies configuration,
 // replaces the jar and disables redirects. Customize TLS or delegated auth in
 // the supplied transport; the default transport verifies TLS certificates.
+// Logout clones a standard *http.Transport to avoid replay on reused connections.
+// Custom RoundTrippers must prevent automatic retries of mutations, including GET /logout.
 func WithHTTPClient(client *http.Client) Option {
 	return func(c *clientConfig) error {
 		if client == nil {

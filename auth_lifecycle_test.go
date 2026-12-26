@@ -124,13 +124,15 @@ func TestLogoutSupersedesInFlightLogin(t *testing.T) {
 			case "/login":
 				if logins.Add(1) == 1 {
 					<-release
-					return fixtureResponse(200, `{"api_key":"stale"}`), nil
+					resp := fixtureResponse(200, `{"api_key":"stale"}`)
+					resp.Header.Add("Set-Cookie", "session=stale; Path=/")
+					return resp, nil
 				}
 				return fixtureResponse(200, `{"api_key":"fresh"}`), nil
 			case "/logout":
 				return fixtureResponse(200, "{}"), nil
 			default:
-				if r.Header.Get("Authorization") != "Bearer fresh" {
+				if r.Header.Get("Authorization") != "Bearer fresh" || r.Header.Get("Cookie") != "" {
 					t.Error("stale login won over logout")
 				}
 				return fixtureResponse(200, "{}"), nil
@@ -141,9 +143,30 @@ func TestLogoutSupersedesInFlightLogin(t *testing.T) {
 		if err := c.Auth.Logout(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		// A caller arriving after logout must not inherit the old exchange's
+		// dispatch marker, cookies or result, even while that exchange drains.
+		ctx, cancel := context.WithCancel(t.Context())
+		waiter := loginAsync(ctx, c)
+		synctest.Wait()
+		cancel()
+		if err := <-waiter; !errors.Is(err, context.Canceled) || errors.Is(err, netdisco.ErrWriteUnconfirmed) {
+			t.Errorf("canceled post-logout login: %v", err)
+		}
+		read := make(chan error, 1)
+		go func() {
+			_, err := c.Statistics(t.Context())
+			read <- err
+		}()
+		synctest.Wait()
+		if logins.Load() != 1 {
+			t.Error("new login overlapped the previous generation")
+		}
 		close(release)
 		if err := <-login; !errors.Is(err, netdisco.ErrWriteUnconfirmed) {
 			t.Fatalf("late login: %v", err)
+		}
+		if err := <-read; err != nil {
+			t.Fatalf("post-logout call joined stale login: %v", err)
 		}
 		if _, err := c.Statistics(t.Context()); err != nil || logins.Load() != 2 {
 			t.Fatalf("login state: %v, %d calls", err, logins.Load())

@@ -17,8 +17,14 @@ api_token_lifetime: 3600
 health_path: /health
 log: warning
 site_local_files: false
+portctl_by_role:
+  fixture_access:
+    - '192.0.2.10/32'
 custom_fields:
   device:
+    - name: owner
+      label: Owner
+  device_port:
     - name: owner
       label: Owner
 reports:

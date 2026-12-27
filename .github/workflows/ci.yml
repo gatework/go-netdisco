@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -16,10 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep the macOS check running when hosted Apple Silicon capacity is exhausted.
-        os:
-          - ubuntu-latest
-          - ${{ vars.NETDISCO_CI_MACOS_INTEL == 'true' && 'macos-26-intel' || 'macos-latest' }}
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -31,6 +30,13 @@ jobs:
           go-version: '1.27.x'
           check-latest: true
           cache: false
+      - name: Verify Go 1.27 release platform
+        run: |
+          case "$(go env GOVERSION)" in go1.27.*) ;; *) exit 1 ;; esac
+          case "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" in
+            darwin/arm64|linux/amd64) ;;
+            *) exit 1 ;;
+          esac
       - run: make check
       - run: make workflows
 

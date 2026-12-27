@@ -2,7 +2,7 @@
 
 ## [0.5.0] - 2026-12-26
 
-- Synchronize the Go 1.27 development checks with go-standards v1.3.0.
+- Synchronize the Go 1.27 development checks with go-standards v1.3.0. Run CI on Linux amd64 and macOS arm64.
 - Add `Ports.ObserveBatch` with a shared deadline, independent results and per-device reuse. Keep `Ports.Observe` for a single reference.
 - Distinguish the failed request phase and use `IsNotFound` to recognize a complete business read 404. Require explicit VLAN identifiers and valid port BSSIDs.
 - Add optional debug logging with `WithLogger`. Leave cleanup of borrowed HTTP pools to their owners. See [migration notes](docs/migration.md).

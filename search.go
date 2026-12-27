@@ -56,7 +56,7 @@ func (s *Ports) Search(ctx context.Context, opts PortSearchOptions) ([]PortSearc
 		return nil, err
 	}
 	for _, r := range rows {
-		if !validDeviceIP(r.IP) || strings.TrimSpace(r.Port) == "" || r.PortVLANs != nil && !validVLANID(r.PortVLANs.VLAN) {
+		if !validDeviceIP(r.IP) || strings.TrimSpace(r.Port) == "" {
 			return nil, ErrIdentityMismatch
 		}
 	}
@@ -93,7 +93,7 @@ func (s *VLANs) Search(ctx context.Context, opts VLANSearchOptions) ([]VLANSearc
 		return nil, err
 	}
 	for _, r := range rows {
-		if !validDeviceIP(r.IP) || r.VLANs == nil || !validVLANID(r.VLANs.VLAN) {
+		if !validDeviceIP(r.IP) || r.VLANs == nil {
 			return nil, ErrIdentityMismatch
 		}
 	}

@@ -6,8 +6,10 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // requestSpec contains only replayable data. Every attempt builds its own
@@ -49,7 +51,7 @@ func execute[T any](ctx context.Context, c *Client, spec requestSpec, body any) 
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			return zero, &requestError{operation: "encode request body", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
+			return zero, &diagnosticError{operation: "encode request body", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
 		}
 		spec.body = data
 	}
@@ -66,7 +68,7 @@ func execute[T any](ctx context.Context, c *Client, spec requestSpec, body any) 
 		if spec.allowNull {
 			return zero, nil
 		}
-		return zero, spec.failure(invalidResponse("unexpected null response"))
+		return zero, &RequestError{Phase: PhaseDecode, cause: spec.failure(invalidResponse("unexpected null response"))}
 	}
 	return *result, nil
 }
@@ -89,7 +91,7 @@ func (c *Client) dataRequest(ctx context.Context, spec requestSpec, out any) err
 		var stats *struct{}
 		status, err = c.request(ctx, session, probe, &stats)
 		if err == nil && stats == nil {
-			return invalidResponse("null statistics during tenant bootstrap")
+			return &RequestError{Phase: PhaseTenantBootstrap, cause: invalidResponse("null statistics during tenant bootstrap")}
 		}
 		if err == nil || (status == http.StatusNotFound) {
 			status, err = c.request(ctx, session, spec, out)
@@ -119,9 +121,58 @@ func (spec requestSpec) failure(err error) error {
 	return err
 }
 
+func (spec requestSpec) phase(status int, err error) RequestPhase {
+	switch {
+	case spec.login != nil || spec.path == "/logout":
+		return PhaseAuthentication
+	case spec.defaultTenant:
+		return PhaseTenantBootstrap
+	case status == http.StatusOK && err != nil:
+		return PhaseDecode
+	default:
+		return PhaseBusiness
+	}
+}
+
 // Status belongs exclusively to the current response. A nested HTTPError
 // from a transport or decoder cannot authorize replaying a write.
 func (c *Client) request(ctx context.Context, session *authSession, spec requestSpec, out any) (int, error) {
+	debug := c.logger != nil && c.logger.Enabled(ctx, slog.LevelDebug)
+	var start time.Time
+	if debug {
+		start = time.Now()
+	}
+	status, err := c.exchange(ctx, session, spec, out)
+	phase := spec.phase(status, err)
+	if debug {
+		c.logger.LogAttrs(ctx, slog.LevelDebug, "netdisco HTTP exchange",
+			slog.String("component", "go-netdisco"), slog.String("method", spec.method),
+			slog.String("stage", phase.String()), slog.Int("http_status", status),
+			slog.String("error_kind", exchangeErrorKind(status, err)), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+	}
+	if err != nil {
+		err = &RequestError{Phase: phase, cause: err,
+			notFound: phase == PhaseBusiness && spec.method == http.MethodGet && status == http.StatusNotFound}
+	}
+	return status, err
+}
+
+func exchangeErrorKind(status int, err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrResponseTooLarge):
+		return "response limit exceeded"
+	case status == http.StatusOK:
+		return "decode error"
+	case status != 0:
+		return "http error"
+	default:
+		return "transport error"
+	}
+}
+
+func (c *Client) exchange(ctx context.Context, session *authSession, spec requestSpec, out any) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, fmt.Errorf("netdisco: request canceled: %w", err)
 	}
@@ -135,7 +186,7 @@ func (c *Client) request(ctx context.Context, session *authSession, spec request
 	}
 	req, err := http.NewRequestWithContext(ctx, spec.method, endpoint.String(), bytes.NewReader(spec.body))
 	if err != nil {
-		return 0, &requestError{operation: "build request", cause: err}
+		return 0, &diagnosticError{operation: "build request", cause: err}
 	}
 	req.Header.Set("Accept", "application/json")
 	if spec.body != nil {
@@ -155,7 +206,7 @@ func (c *Client) request(ctx context.Context, session *authSession, spec request
 	}
 	resp, err := session.http.Do(req)
 	if err != nil {
-		return 0, spec.failure(&requestError{operation: spec.method + " " + spec.path, cause: err})
+		return 0, spec.failure(&diagnosticError{operation: spec.method + " " + spec.path, cause: err})
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -178,7 +229,7 @@ func (c *Client) request(ctx context.Context, session *authSession, spec request
 		err = fmt.Errorf("%w: %w", ErrInvalidResponse, err)
 	}
 	if err != nil {
-		return resp.StatusCode, spec.failure(&requestError{operation: "decode " + spec.method + " " + spec.path, cause: err})
+		return resp.StatusCode, spec.failure(&diagnosticError{operation: "decode " + spec.method + " " + spec.path, cause: err})
 	}
 	return resp.StatusCode, nil
 }

@@ -1,5 +1,12 @@
 # Migrating go-netdisco
 
+## From v0.4.0 to v0.5.0
+
+- The caller now closes an injected HTTP pool after all borrowers have finished. `client.CloseIdleConnections()` releases only the SDK's own pool. An injected nil transport still uses the shared default pool. A typed nil transport or a negative client timeout fails during construction.
+- Use `errors.AsType[*netdisco.HTTPError](err)` through the new `*netdisco.RequestError` wrapper. Replace direct status checks for missing relations with `netdisco.IsNotFound(err)`. Authentication and bootstrap failures keep their own phase. A failed business-body decode has phase `PhaseDecode`. Continue checking `ErrWriteUnconfirmed` on mutations.
+- Return an explicit `vlan` value for device VLANs and each present port or VLAN search join. Missing and null values fail. Explicit 0 remains valid. The port SSID route requires the same 48-bit BSSID as device SSIDs.
+- `Ports.Observe` remains available. For multiple ports, split the input into calls of at most `MaxObserveBatchSize`. A call error means there are no results. Otherwise check each `PortObservationResult.Err` before projecting the observation. Keep any application-level retry policy outside the SDK.
+
 ## From v0.3.1 to v0.4.0
 
 Existing method signatures are unchanged. Update transport fixtures and callers for these stricter checks.

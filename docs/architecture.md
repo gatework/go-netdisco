@@ -22,6 +22,10 @@ Open search terms, report parameters and plugin actions remain strings. Input ob
 
 ## Business boundaries
 
+`Ports.ObserveBatch` groups inputs by canonical management address in first-seen order. A per-device index maps each port name to its first result. Each distinct port reads its five scoped resources once. One validated active-node list supplies all successful ports on the device. A fully successful batch with D devices and P distinct ports uses 2D + 5P business requests before any authentication recovery. No worker goroutines or long-lived observation caches are involved. Duplicate entries receive independent copies. The batch is a sequence of reads and cannot provide an atomic inventory snapshot.
+
+Device lookup, authentication, identity validation and shared node failures discard that device's observations. A port-specific HTTP failure is confined to that port. Context cancellation or expiration of the single operation deadline discards the entire batch.
+
 `Devices.All` captures the caller's filters when created. Each traversal has its own pagination state. It shares whole-page validation with `Devices.Search`, including the requested row limit and the identity of each result. It fetches lazily and synchronously, stopping on a consumer break, cancellation, a short page, an error or offset overflow. A per-call timeout limits each page. Use a parent context for an overall scan deadline. Inventory can change between offsets.
 
 `queue_delete.go` separates bounded listing from filter-based removal, explicit acknowledgement of wider skiplist effects and deliberate full removal. `devices_import.go` checks the batch and mandatory fields without imposing address or VLAN policy. Tenant body writes are blocked before authentication unless the installation has been explicitly opted in.

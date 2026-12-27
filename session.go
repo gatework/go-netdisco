@@ -172,7 +172,7 @@ func (c *Client) credentialExchange(ctx context.Context, flight *loginFlight) (*
 	}
 	data, err := json.Marshal(c.loginOptions)
 	if err != nil {
-		return nil, &requestError{operation: "encode login", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
+		return nil, &diagnosticError{operation: "encode login", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
 	}
 	spec := requestSpec{method: http.MethodPost, path: "/login", body: data, login: flight}
 	var grant tokenGrant

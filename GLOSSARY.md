@@ -9,6 +9,7 @@
 | Node | A learned endpoint MAC and its sightings, not another name for a managed device. |
 | Sighting | A node observed on a device port at recorded times; active and historical sightings differ. |
 | Port observation | Separate scoped reads of a port, related records and active-only sightings. No discovery job is sent. |
+| Port observation batch | Ordered results for up to 64 port references. Repeated ports and per-device evidence share reads for this call only. |
 | Activity | The active flag on one sighting or address binding. A missing flag is unknown. Recency must be evaluated separately. |
 | VLAN | A numeric broadcast-domain identifier. VLAN membership, native PVID and textual port VLAN labels remain separate. |
 | Tenant | A selected inventory database. Authentication and token issuance use the default authentication database. |

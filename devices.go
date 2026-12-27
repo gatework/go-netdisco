@@ -24,7 +24,7 @@ func (s *Devices) IPs(ctx context.Context, ip netip.Addr) ([]DeviceIP, error) {
 
 // VLANs returns the VLANs known by a device.
 func (s *Devices) VLANs(ctx context.Context, ip netip.Addr) ([]DeviceVLAN, error) {
-	return deviceRows(ctx, s.owner(), ip, "vlans", func(r *DeviceVLAN) bool { return sameDevice(ip, r.IP) && validVLANID(r.VLAN) })
+	return deviceRows(ctx, s.owner(), ip, "vlans", func(r *DeviceVLAN) bool { return sameDevice(ip, r.IP) })
 }
 
 // Ports returns the device's ports.

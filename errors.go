@@ -12,15 +12,64 @@ import (
 // WithResponseLimit or an HTTP error body exceeded the fixed 4 KiB limit.
 var ErrResponseTooLarge = errors.New("netdisco: response exceeds size limit")
 
+// RequestPhase identifies which exchange failed. Authentication and tenant
+// bootstrap retain their phase even if their own responses were malformed.
+type RequestPhase string
+
+// Request phases for errors and diagnostic events.
+const (
+	PhaseUnknown         RequestPhase = ""
+	PhaseBusiness        RequestPhase = "business"
+	PhaseAuthentication  RequestPhase = "authentication"
+	PhaseTenantBootstrap RequestPhase = "tenant_bootstrap"
+	PhaseDecode          RequestPhase = "decode"
+)
+
+// String returns the stable diagnostic name.
+func (p RequestPhase) String() string { return string(p) }
+
+// Valid reports whether the phase identifies a known exchange.
+func (p RequestPhase) Valid() bool {
+	return p == PhaseBusiness || p == PhaseAuthentication || p == PhaseTenantBootstrap || p == PhaseDecode
+}
+
+// RequestError describes a failed HTTP exchange. Use errors.As to inspect its
+// cause, including an HTTPError. Use IsNotFound before inferring absence.
+type RequestError struct {
+	Phase    RequestPhase
+	cause    error
+	notFound bool
+}
+
+func (e *RequestError) Error() string {
+	if e.cause == nil {
+		return "netdisco: request failed"
+	}
+	return e.cause.Error()
+}
+
+func (e *RequestError) Unwrap() error { return e.cause }
+
+// NotFound reports whether this exchange established resource absence.
+func (e *RequestError) NotFound() bool { return e != nil && e.notFound }
+
+// IsNotFound reports a complete 404 response to the requested business GET.
+// A nested transport status, login failure or incomplete body cannot establish
+// absence. Wrapping the returned error with %w preserves its provenance.
+func IsNotFound(err error) bool {
+	e, ok := errors.AsType[*RequestError](err)
+	return ok && e.NotFound()
+}
+
 // Transport and decoder errors can include full URLs or data. Preserve the
 // cause for errors.Is and errors.As without including it in routine output.
-type requestError struct {
+type diagnosticError struct {
 	operation string
 	cause     error
 }
 
-func (e *requestError) Error() string { return "netdisco: " + e.operation + " failed" }
-func (e *requestError) Unwrap() error { return e.cause }
+func (e *diagnosticError) Error() string { return "netdisco: " + e.operation + " failed" }
+func (e *diagnosticError) Unwrap() error { return e.cause }
 
 // HTTPError carries an unsuccessful status and bounded server message.
 // Path excludes query values. Transport/body-read causes remain inspectable.
@@ -85,9 +134,16 @@ func dataLoginError(err error) error {
 		err = failure.cause
 	}
 	if errors.Is(err, ErrWriteUnconfirmed) {
-		return &implicitLoginError{cause: err}
+		err = &implicitLoginError{cause: err}
 	}
-	return err
+	return authFailure(err)
+}
+
+func authFailure(err error) error {
+	if e, ok := err.(*RequestError); ok && e.Phase == PhaseAuthentication { //nolint:errorlint // A nested request must never determine the outer phase.
+		return e
+	}
+	return &RequestError{Phase: PhaseAuthentication, cause: err}
 }
 
 // An injected transport may perform a separate write of its own. Forward

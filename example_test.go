@@ -91,6 +91,45 @@ func ExampleNewPortRef() {
 	// Output: 2001:db8::10 Gi1/0/24
 }
 
+func ExamplePorts_ObserveBatch() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response := batchResponse(r)
+		defer response.Body.Close()
+		w.WriteHeader(response.StatusCode)
+		_, _ = io.Copy(w, response.Body)
+	}))
+	defer server.Close()
+	client, err := netdisco.New(server.URL)
+	if err != nil {
+		panic(err)
+	}
+	defer client.CloseIdleConnections()
+	ip := netip.MustParseAddr("192.0.2.1")
+	var refs []netdisco.PortRef
+	for _, name := range []string{"Gi1", "Gi2", "Gi1"} {
+		ref, err := netdisco.NewPortRef(ip, name)
+		if err != nil {
+			panic(err)
+		}
+		refs = append(refs, ref)
+	}
+	results, err := client.Ports.ObserveBatch(context.Background(), refs)
+	if err != nil {
+		panic(err)
+	}
+	for i, row := range results {
+		if row.Err != nil {
+			fmt.Println(refs[i].Name(), "unavailable")
+			continue
+		}
+		fmt.Println(row.Observation.Port.Port, len(row.Observation.Nodes))
+	}
+	// Output:
+	// Gi1 1
+	// Gi2 0
+	// Gi1 1
+}
+
 func ExampleNodeSearchResult() {
 	var result netdisco.NodeSearchResult
 	data := []byte(`{"macs":[{"ip":"192.0.2.12","mac":"02:00:00:00:00:01"}]}`)

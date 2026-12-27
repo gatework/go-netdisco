@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Follow [the gatework Go engineering standard](https://github.com/gatework/go-standards/blob/v1.0.2/STANDARD.md) (go-standards/STANDARD.md). This repository keeps Go 1.27 as its minimum because its published `Reports.Run[T]` method requires generic methods; preserve that API. Run `make check` before committing.
+Follow [the gatework Go engineering standard](https://github.com/gatework/go-standards/blob/v1.3.0/STANDARD.md) (go-standards/STANDARD.md). This repository keeps Go 1.27 as its minimum because its published `Reports.Run[T]` method requires generic methods; preserve that API. Run `make check` before committing.
 
 ## Project Structure & Module Organization
 

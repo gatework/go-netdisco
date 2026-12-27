@@ -44,7 +44,7 @@ func (s *Ports) PortVLANs(ctx context.Context, ref PortRef) ([]DevicePortVLAN, e
 
 // VLANs returns the device VLAN records associated with a port.
 func (s *Ports) VLANs(ctx context.Context, ref PortRef) ([]DeviceVLAN, error) {
-	return portRows(ctx, s.owner(), ref, "vlans", func(r *DeviceVLAN, ref PortRef) bool { return sameDevice(ref.device, r.IP) && validVLANID(r.VLAN) })
+	return portRows(ctx, s.owner(), ref, "vlans", func(r *DeviceVLAN, ref PortRef) bool { return sameDevice(ref.device, r.IP) })
 }
 
 // Logs returns port audit entries.
@@ -56,7 +56,7 @@ func (s *Ports) Logs(ctx context.Context, ref PortRef) ([]DevicePortLog, error) 
 
 // SSIDs returns every BSSID on the port. The upstream path is singular "ssid".
 func (s *Ports) SSIDs(ctx context.Context, ref PortRef) ([]DevicePortSSID, error) {
-	return portRows(ctx, s.owner(), ref, "ssid", func(r *DevicePortSSID, ref PortRef) bool { return ref.matches(r.IP, r.Port) })
+	return portRows(ctx, s.owner(), ref, "ssid", func(r *DevicePortSSID, ref PortRef) bool { return ref.matches(r.IP, r.Port) && validMAC(r.BSSID) })
 }
 
 // Power returns one PoE record. An absent relation is an HTTP 404 error.

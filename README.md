@@ -26,7 +26,7 @@ See the [migration notes](docs/migration.md) for stricter inventory and queue ch
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.4.0
+go get github.com/gatework/go-netdisco@v0.5.0
 ```
 
 ```go
@@ -72,14 +72,16 @@ Pass the installation root, including any reverse proxy prefix, **without** `/ap
 
 A client is safe for concurrent use. Create it once per identity and tenant; do not copy it or reassign its module fields. Every network method takes a context first. The default operation deadline is 30 seconds, including authentication; the default successful-response limit is 64 MiB (HTTP error responses over 4 KiB return `ErrResponseTooLarge` and cannot trigger authentication recovery). Adjust these with `WithTimeout` and `WithResponseLimit`.
 
-`WithHTTPClient` copies the supplied configuration and borrows its transport and timeout. The client creates its own cookie jar and disables redirects. The default transport verifies TLS certificates. Configure private certificate authorities on an injected transport. `CloseIdleConnections` does not log out, and affects other clients if they share the injected transport.
+`WithHTTPClient` borrows the supplied transport and timeout. The client creates its own cookie jar and disables redirects. Configure private certificate authorities on an injected transport. `CloseIdleConnections` releases only the SDK's own pool. The caller closes a shared pool when all borrowers finish.
+
+`WithLogger(logger)` accepts an optional `*slog.Logger`. Debug events describe HTTP attempts using `component`, `method`, `stage` (request phase), `http_status`, `error_kind` and `duration_ms`. Paths, queries, identities, credentials, bodies and raw errors stay out of these events. A nil logger disables them.
 
 ## Business operations
 
 | Module | Operations |
 | --- | --- |
 | `Devices` | Device lookup, IPs, ports, VLANs, modules, PoE, SSIDs, topology, node/ARP imports, job deletion, device search |
-| `Ports` | Port lookup, nodes and ages, VLANs, logs, power, wireless, properties, aggregate master, neighbor, last node, port search |
+| `Ports` | Port lookup, single and batch observations, nodes and ages, VLANs, logs, power, wireless, properties, aggregate master, neighbor, last node, port search |
 | `Nodes` / `VLANs` | Node sightings on a device/in a VLAN; MAC, IP, DNS, NetBIOS and VLAN searches |
 | `Reports` | 35 typed methods for 34 report routes, generic custom reports, Swagger discovery |
 | `Queue` | Status, backends, job listing, batch submission and deletion |
@@ -95,6 +97,8 @@ if err != nil {
 }
 port, err := client.Ports.Get(ctx, ref)
 ```
+
+`Ports.ObserveBatch(ctx, refs)` reads 1 to 64 references under one deadline. Each device shares one inventory read and one active node list within the call. Duplicate ports share the underlying queries. Results follow input order and hold independently mutable data. Check both the call error and each result's `Err`. A successful read describes stored observations. Examine activity and timestamps separately for each sighting and IP binding.
 
 Device search is the only paged search. `Search` returns one page. `All` exposes a lazy `iter.Seq2` with no prefetch and stops immediately on `break`.
 
@@ -141,6 +145,8 @@ rows, err := client.Reports.Run[SiteCount](ctx,
 ## Failures and writes
 
 Use `errors.AsType[*netdisco.HTTPError](err)` to inspect HTTP status and `errors.Is` for context cancellation, transport causes or `ErrResponseTooLarge`. Treat wrapped errors and server messages as sensitive. A single call shares one deadline, at most one tenant bootstrap and one credential refresh. Only an actual 401 rejection can trigger another business attempt, up to three attempts total.
+
+Use `netdisco.IsNotFound(err)` for a complete 404 on a business GET. Inspect `errors.AsType[*netdisco.RequestError](err)` for the failing phase. A missing login endpoint or incomplete error body cannot prove absence of the requested object.
 
 **Check `errors.Is(err, netdisco.ErrWriteUnconfirmed)` before retrying a write.** An interrupted request, 5xx or invalid acknowledgement can follow a remote change. Reconcile the queue, token or affected records first. The client does not poll or replay uncertain operations.
 

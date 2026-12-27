@@ -59,6 +59,56 @@ func validPortRow(p *DevicePort) bool {
 
 func validVLANID(id int64) bool { return id >= 0 && id <= 4095 }
 
+// UnmarshalJSON distinguishes an explicit VLAN zero from absent membership.
+func (v *DeviceVLAN) UnmarshalJSON(data []byte) error {
+	var row struct {
+		IP           string  `json:"ip"`
+		VLAN         *int64  `json:"vlan"`
+		Description  *string `json:"description"`
+		Creation     *string `json:"creation"`
+		LastDiscover *string `json:"last_discover"`
+	}
+	if err := decodeJSON(data, &row); err != nil {
+		return err
+	}
+	if row.VLAN == nil || !validVLANID(*row.VLAN) || !validDeviceIP(row.IP) {
+		return ErrIdentityMismatch
+	}
+	*v = DeviceVLAN{IP: row.IP, VLAN: *row.VLAN, Description: row.Description, Creation: row.Creation, LastDiscover: row.LastDiscover}
+	return nil
+}
+
+// UnmarshalJSON requires a VLAN number in each present port-search join.
+func (v *PortSearchVLAN) UnmarshalJSON(data []byte) error {
+	var row struct {
+		VLAN *int64 `json:"vlan"`
+	}
+	if err := decodeJSON(data, &row); err != nil {
+		return err
+	}
+	if row.VLAN == nil || !validVLANID(*row.VLAN) {
+		return ErrIdentityMismatch
+	}
+	v.VLAN = *row.VLAN
+	return nil
+}
+
+// UnmarshalJSON requires a VLAN number in the carrying-device join.
+func (v *VLANSearchVLAN) UnmarshalJSON(data []byte) error {
+	var row struct {
+		VLAN        *int64  `json:"vlan"`
+		Description *string `json:"description"`
+	}
+	if err := decodeJSON(data, &row); err != nil {
+		return err
+	}
+	if row.VLAN == nil || !validVLANID(*row.VLAN) {
+		return ErrIdentityMismatch
+	}
+	*v = VLANSearchVLAN{VLAN: *row.VLAN, Description: row.Description}
+	return nil
+}
+
 func validMACResult(rows *NodeMACResult) bool {
 	for i := range rows.Sightings {
 		if !validSighting(&rows.Sightings[i].Node) {

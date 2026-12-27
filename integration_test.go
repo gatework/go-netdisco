@@ -160,6 +160,17 @@ func TestIntegration(t *testing.T) {
 		if !access(observed.Port) || observed.Device.IP != ip || observed.Properties == nil || observed.AggregateMaster == nil || observed.AggregateMaster.Port != "Port-channel1" || !slices.ContainsFunc(observed.VLANs, membership) || len(observed.Nodes) != 2 || !slices.ContainsFunc(observed.Nodes, func(n netdisco.Node) bool { return n.Activity() == netdisco.ActivityCurrent && len(n.IPs) > 0 }) {
 			t.Fatal("incomplete port observation")
 		}
+		batch, err := p.ObserveBatch(ctx, []netdisco.PortRef{ref, ref})
+		integrationOK(t, err)
+		if len(batch) != 2 {
+			t.Fatalf("batch returned %d ports", len(batch))
+		}
+		for _, result := range batch {
+			integrationOK(t, result.Err)
+			if !access(result.Observation.Port) || len(result.Observation.Nodes) != len(observed.Nodes) {
+				t.Fatal("incomplete batch observation")
+			}
+		}
 		integrationResult(t, "port nodes", bindIntegration(p.Nodes, ref), func(rows []netdisco.Node) bool {
 			return len(rows) == 3 && slices.ContainsFunc(rows, func(row netdisco.Node) bool {
 				return row.MAC == "02:00:00:00:00:02" && isValue(row.Active, false)

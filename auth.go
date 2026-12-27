@@ -46,7 +46,7 @@ func (a *Auth) Login(ctx context.Context) (Token, error) {
 	defer cancel()
 	session, err := a.client.login(ctx, a.client.authentication(), true)
 	if err != nil {
-		return Token{}, err
+		return Token{}, authFailure(err)
 	}
 	return session.token, nil
 }

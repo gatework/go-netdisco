@@ -2,8 +2,7 @@ package netdisco
 
 import (
 	"context"
-	"errors"
-	"net/http"
+	"net/netip"
 )
 
 // Activity reports only the server's active flag. Recency is independent.
@@ -58,11 +57,33 @@ func (s *Ports) Observe(ctx context.Context, ref PortRef) (PortObservation, erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	var o PortObservation
-	var err error
-	if o.Device, err = c.Devices.Get(ctx, ref.device); err != nil {
+	device, err := c.Devices.Get(ctx, ref.device)
+	if err != nil {
 		return PortObservation{}, err
 	}
+	o, err := s.observePort(ctx, ref)
+	if err != nil {
+		return PortObservation{}, err
+	}
+	o.Device = device
+	rows, err := c.observeNodes(ctx, ref.device)
+	if err != nil {
+		return PortObservation{}, err
+	}
+	for i := range rows {
+		if rows[i].Port == ref.name {
+			o.Nodes = append(o.Nodes, rows[i])
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return PortObservation{}, err
+	}
+	return o, nil
+}
+
+func (s *Ports) observePort(ctx context.Context, ref PortRef) (PortObservation, error) {
+	var o PortObservation
+	var err error
 	if o.Port, err = s.Get(ctx, ref); err != nil {
 		return PortObservation{}, err
 	}
@@ -81,19 +102,14 @@ func (s *Ports) Observe(ctx context.Context, ref PortRef) (PortObservation, erro
 	if o.VLANs, err = s.PortVLANs(ctx, ref); err != nil {
 		return PortObservation{}, err
 	}
-	rows, err := c.Nodes.OnDevice(ctx, ref.device, DeviceNodesOptions{
+	o.Nodes = []Node{}
+	return o, nil
+}
+
+func (c *Client) observeNodes(ctx context.Context, ip netip.Addr) ([]Node, error) {
+	return c.Nodes.OnDevice(ctx, ip, DeviceNodesOptions{
 		ActiveOnly: new(true), Include: []NodeInclude{NodeIncludeIPs}, PortContext: new(true),
 	})
-	if err != nil {
-		return PortObservation{}, err
-	}
-	o.Nodes = []Node{}
-	for i := range rows {
-		if rows[i].Port == ref.name {
-			o.Nodes = append(o.Nodes, rows[i])
-		}
-	}
-	return o, nil
 }
 
 func optionalRelation[T any](v T, err error) (*T, error) {
@@ -101,7 +117,7 @@ func optionalRelation[T any](v T, err error) (*T, error) {
 		return &v, nil
 	}
 	// A nested status can come from a transport or session exchange.
-	if status, ok := err.(*HTTPError); ok && status.StatusCode == http.StatusNotFound && errors.Unwrap(status) == nil { //nolint:errorlint // Only an actual, complete HTTP response proves absence.
+	if IsNotFound(err) {
 		return nil, nil //nolint:nilnil // HTTP 404 is the documented absence of a singular relation.
 	}
 	return nil, err

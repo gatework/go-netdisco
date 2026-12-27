@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## [0.5.0] - 2026-12-26
+
+- Synchronize the Go 1.27 development checks with go-standards v1.3.0. Run CI on Linux amd64 and macOS arm64.
+- Add `Ports.ObserveBatch` with a shared deadline, independent results and per-device reuse. Keep `Ports.Observe` for a single reference.
+- Distinguish the failed request phase and use `IsNotFound` to recognize a complete business read 404. Require explicit VLAN identifiers and valid port BSSIDs.
+- Add optional debug logging with `WithLogger`. Leave cleanup of borrowed HTTP pools to their owners. See [migration notes](docs/migration.md).
 
 ## [0.4.0] - 2026-12-26
 
@@ -105,6 +110,7 @@ worker and synthetic data without collector workers or real devices. See
 [upstream contracts](docs/upstream-contract.md) and
 [local verification](docs/verification.md).
 
+[0.5.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.5.0
 [0.4.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.4.0
 [0.3.1]: https://github.com/gatework/go-netdisco/releases/tag/v0.3.1
 [0.3.0]: https://github.com/gatework/go-netdisco/releases/tag/v0.3.0

@@ -2,9 +2,11 @@ package netdisco
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +33,8 @@ type Client struct {
 	tenant           string
 	tenantBodyWrites bool
 	httpClient       *http.Client
+	ownedTransport   *http.Transport
+	logger           *slog.Logger
 	timeout          time.Duration
 	responseLimit    int64
 	username         string
@@ -45,6 +49,7 @@ type Option func(*clientConfig) error
 type clientConfig struct {
 	tenantBodyWrites bool
 	httpClient       *http.Client
+	logger           *slog.Logger
 	timeout          time.Duration
 	responseLimit    int64
 	username         string
@@ -63,7 +68,7 @@ type clientConfig struct {
 func New(baseURL string, opts ...Option) (*Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
-		return nil, &requestError{operation: "parse base url", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
+		return nil, &diagnosticError{operation: "parse base url", cause: fmt.Errorf("%w: %w", ErrInvalidArgument, err)}
 	}
 	if (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" {
 		return nil, invalidArgument("base url must be an absolute http or https url")
@@ -93,19 +98,14 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 	if !cfg.hasCredentials && (cfg.loginOptions.Permanent || cfg.loginOptions.TokenACL != "") {
 		return nil, invalidArgument("login options require credentials")
 	}
-	hc := &http.Client{}
-	if cfg.httpClient != nil {
-		hc.Transport, hc.Timeout = cfg.httpClient.Transport, cfg.httpClient.Timeout
-	} else if t, ok := http.DefaultTransport.(*http.Transport); ok {
-		hc.Transport = t.Clone()
-	} else {
-		hc.Transport = http.DefaultTransport
+	hc, owned, err := cfg.transport()
+	if err != nil {
+		return nil, err
 	}
-	// Each authentication generation gets its own jar. Never share an injected jar.
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	c := &Client{
 		base: base, tenant: cfg.tenant, tenantBodyWrites: cfg.tenantBodyWrites,
 		httpClient: hc, timeout: cfg.timeout, responseLimit: cfg.responseLimit,
+		ownedTransport: owned, logger: cfg.logger,
 		username: cfg.username, password: cfg.password, loginOptions: cfg.loginOptions,
 	}
 	c.auth.current, err = c.newSession()
@@ -122,6 +122,46 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 	c.Queue = &Queue{client: c}
 	c.Users = &Users{client: c}
 	return c, nil
+}
+
+// The caller owns injected transports, including the default pool used by
+// an injected client with a nil Transport. Only a clone belongs to this SDK.
+func (cfg clientConfig) transport() (*http.Client, *http.Transport, error) {
+	hc := &http.Client{Transport: http.DefaultTransport}
+	// Each authentication generation gets its own jar. Never share an injected jar.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if cfg.httpClient != nil {
+		if cfg.httpClient.Timeout < 0 {
+			return nil, nil, invalidArgument("negative HTTP client timeout")
+		}
+		hc.Timeout = cfg.httpClient.Timeout
+		if cfg.httpClient.Transport != nil {
+			hc.Transport = cfg.httpClient.Transport
+		}
+	}
+	if nilTransport(hc.Transport) {
+		return nil, nil, invalidArgument("nil HTTP transport")
+	}
+	if base, ok := hc.Transport.(*http.Transport); ok && cfg.httpClient == nil {
+		owned := base.Clone()
+		hc.Transport = owned
+		return hc, owned, nil
+	}
+	return hc, nil, nil
+}
+
+func nilTransport(rt http.RoundTripper) bool {
+	if rt == nil {
+		return true
+	}
+	v := reflect.ValueOf(rt)
+	//nolint:exhaustive // Only concrete nil-capable RoundTripper kinds support IsNil.
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // WithCredentials enables lazy login and one recovery after an expired token.
@@ -213,11 +253,17 @@ func WithResponseLimit(bytes int64) Option {
 	}
 }
 
-// CloseIdleConnections releases idle connections without logging out. For an
-// injected transport it also affects other clients sharing that transport.
+// WithLogger enables debug logs describing HTTP attempts. A nil logger disables
+// logging. No paths, parameters, identities, credentials or payloads are logged.
+func WithLogger(logger *slog.Logger) Option {
+	return func(c *clientConfig) error { c.logger = logger; return nil }
+}
+
+// CloseIdleConnections releases idle connections owned by the SDK without
+// logging out. The owner of a borrowed transport must close its own pool.
 func (c *Client) CloseIdleConnections() {
-	if c != nil && c.httpClient != nil {
-		c.httpClient.CloseIdleConnections()
+	if c != nil && c.ownedTransport != nil {
+		c.ownedTransport.CloseIdleConnections()
 	}
 }
 

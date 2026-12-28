@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.1] - 2026-12-27
+
+- Upgrade development checks to go-standards v1.4.0. Validate the module declaration, tracked workspaces and effective architecture rules. The Netdisco API is unchanged.
+
 ## [0.5.0] - 2026-12-26
 
 - Synchronize the Go 1.27 development checks with go-standards v1.3.0. Run CI on Linux amd64 and macOS arm64.

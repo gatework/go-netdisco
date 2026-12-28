@@ -26,7 +26,7 @@ See the [migration notes](docs/migration.md) for stricter inventory and queue ch
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.5.0
+go get github.com/gatework/go-netdisco@v0.5.1
 ```
 
 ```go

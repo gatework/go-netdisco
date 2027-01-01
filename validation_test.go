@@ -37,6 +37,14 @@ func TestResponseIdentity(t *testing.T) {
 			_, err := c.Ports.Nodes(ctx, ref)
 			return err
 		}},
+		{"self master", `{"ip":"192.0.2.1","port":"Gi1"}`, func(ctx context.Context, c *netdisco.Client, ref netdisco.PortRef) error {
+			_, err := c.Ports.AggregateMaster(ctx, ref)
+			return err
+		}},
+		{"neighbor MAC", `{"ip":"192.0.2.2","mac":"malformed"}`, func(ctx context.Context, c *netdisco.Client, ref netdisco.PortRef) error {
+			_, err := c.Ports.Neighbor(ctx, ref)
+			return err
+		}},
 		{"neighbor", `{"ip":"malformed"}`, func(ctx context.Context, c *netdisco.Client, ref netdisco.PortRef) error {
 			_, err := c.Ports.Neighbor(ctx, ref)
 			return err
@@ -91,16 +99,16 @@ func TestInvalidParametersNeverReachTransport(t *testing.T) {
 			_, err := c.Devices.Search(ctx, netdisco.DeviceSearchOptions{IP: "192.0.2.10", Vendors: []string{"x"}, MatchAll: new(false)})
 			return err
 		}},
-		{"date order", func(ctx context.Context, c *netdisco.Client) error {
-			_, err := c.Nodes.Search(ctx, netdisco.NodeSearchOptions{Q: "edge", DateRange: "2026-02-01 to 2026-01-30"})
+		{"node invalid range", func(ctx context.Context, c *netdisco.Client) error {
+			_, err := c.Nodes.Search(ctx, netdisco.NodeSearchOptions{Q: "edge", DateRange: new(netdisco.DateRange)})
 			return err
 		}},
-		{"invalid day", func(ctx context.Context, c *netdisco.Client) error {
-			_, err := c.Reports.SubnetUtilization(ctx, &netdisco.SubnetUtilizationOptions{DateRange: "2026-02-29 to 2026-03-01"})
+		{"report invalid range", func(ctx context.Context, c *netdisco.Client) error {
+			_, err := c.Reports.SubnetUtilization(ctx, &netdisco.SubnetUtilizationOptions{DateRange: new(netdisco.DateRange)})
 			return err
 		}},
 		{"invalid subnet", func(ctx context.Context, c *netdisco.Client) error {
-			_, err := c.Reports.IPInventory(ctx, &netdisco.IPInventoryOptions{Subnet: "not-a-subnet"})
+			_, err := c.Reports.IPInventory(ctx, &netdisco.IPInventoryOptions{Subnet: new(netip.Prefix)})
 			return err
 		}},
 		{"invalid report VLAN", func(ctx context.Context, c *netdisco.Client) error {
@@ -231,4 +239,13 @@ func TestIncompleteGrantIsUnconfirmed(t *testing.T) {
 	if grant.APIKey != "" || !errors.Is(err, netdisco.ErrWriteUnconfirmed) || !errors.Is(err, netdisco.ErrInvalidResponse) {
 		t.Fatal("missing permanence accepted or incorrectly classified")
 	}
+}
+
+func mustDates(t *testing.T, text string) netdisco.DateRange {
+	t.Helper()
+	dates, err := netdisco.ParseDateRange(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dates
 }

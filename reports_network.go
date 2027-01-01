@@ -2,6 +2,7 @@ package netdisco
 
 import (
 	"context"
+	"net/netip"
 	"net/url"
 )
 
@@ -74,58 +75,118 @@ func (r *Reports) DuplicatePrivateNetworks(ctx context.Context) ([]DuplicatePriv
 // Limit defaults to 256 and the server caps it at 8192; there is no offset.
 // Never includes unused addresses and is supported only for IPv4 by 2.117002.
 type IPInventoryOptions struct {
-	Subnet    string
-	DateRange string
+	Subnet    *netip.Prefix
+	DateRange *DateRange
 	AgeInvert *bool
 	Never     *bool
 	Limit     *int
 }
 
-// IPInventory returns at most Limit distinct IP bindings, not a pageable result.
-func (r *Reports) IPInventory(ctx context.Context, opts *IPInventoryOptions) ([]IPInventoryRow, error) {
+func networkQuery(subnet *netip.Prefix, dates *DateRange, invert *bool) (url.Values, error) {
 	q := url.Values{}
-	if opts != nil {
-		if opts.Limit != nil && *opts.Limit < 1 {
+	if subnet != nil {
+		if !subnet.IsValid() {
+			return nil, invalidArgument("invalid subnet prefix")
+		}
+		q.Set("subnet", subnet.String())
+	}
+	if err := setDateRange(q, dates); err != nil {
+		return nil, err
+	}
+	setBool(q, "age_invert", invert)
+	return q, nil
+}
+
+// IPInventory returns at most Limit distinct IP bindings, not a pageable result.
+// A nil subnet keeps the server default. Use Nodes.BindingsByIP for one host.
+func (r *Reports) IPInventory(ctx context.Context, opts *IPInventoryOptions) ([]IPInventoryRow, error) {
+	if opts == nil {
+		opts = new(IPInventoryOptions)
+	}
+	q, err := networkQuery(opts.Subnet, opts.DateRange, opts.AgeInvert)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Never != nil && *opts.Never && opts.Subnet != nil && !opts.Subnet.Addr().Is4() {
+		return nil, invalidArgument("unused address inventory requires IPv4")
+	}
+	// Netdisco rewrites any subnet with an all-zero IPv4 address to
+	// 0.0.0.0/32, which would make a wider inventory look empty.
+	if opts.Subnet != nil && opts.Subnet.Addr() == netip.IPv4Unspecified() && opts.Subnet.Bits() < 32 {
+		return nil, invalidArgument("server would replace an all-zero IPv4 subnet")
+	}
+	limit := 256
+	if opts.Limit != nil {
+		if *opts.Limit < 1 {
 			return nil, invalidArgument("IP inventory limit must be positive")
 		}
-		if err := validateSubnet(opts.Subnet, opts.Never != nil && *opts.Never); err != nil {
-			return nil, err
-		}
-		setString(q, "subnet", opts.Subnet)
-		if err := validateDateRange(opts.DateRange); err != nil {
-			return nil, err
-		}
-		setString(q, "daterange", opts.DateRange)
-		setBool(q, "age_invert", opts.AgeInvert)
-		setBool(q, "never", opts.Never)
-		setInt(q, "limit", opts.Limit)
+		limit = min(*opts.Limit, 8192)
 	}
-	return r.Run[IPInventoryRow](ctx, reportIPInventory.ref(), q)
+	setBool(q, "never", opts.Never)
+	setInt(q, "limit", opts.Limit)
+	rows, err := r.Run[IPInventoryRow](ctx, reportIPInventory.ref(), q)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > limit {
+		return nil, invalidResponse("IP inventory exceeded requested limit")
+	}
+	seen := make(map[netip.Addr]struct{}, len(rows))
+	for i := range rows {
+		ip, err := netip.ParseAddr(rows[i].IP)
+		if err != nil || ip.Zone() != "" || opts.Subnet != nil && !opts.Subnet.Contains(ip) && !opts.Subnet.Contains(ip.Unmap()) {
+			return nil, ErrIdentityMismatch
+		}
+		ip = ip.Unmap()
+		if _, ok := seen[ip]; ok {
+			return nil, ErrIdentityMismatch
+		}
+		seen[ip] = struct{}{}
+	}
+	return rows, nil
 }
 
 // SubnetUtilizationOptions selects subnets and the observation date range.
 type SubnetUtilizationOptions struct {
-	Subnet    string
-	DateRange string
+	Subnet    *netip.Prefix
+	DateRange *DateRange
 	// AgeInvert is accepted by the API but ignored by Netdisco 2.117002.
 	AgeInvert *bool
 }
 
 // SubnetUtilization returns address counts and utilization percentages.
+// The server receives the masked network and may return its subnets.
 func (r *Reports) SubnetUtilization(ctx context.Context, opts *SubnetUtilizationOptions) ([]SubnetUtilizationRow, error) {
-	q := url.Values{}
-	if opts != nil {
-		if err := validateSubnet(opts.Subnet, false); err != nil {
-			return nil, err
-		}
-		setString(q, "subnet", opts.Subnet)
-		if err := validateDateRange(opts.DateRange); err != nil {
-			return nil, err
-		}
-		setString(q, "daterange", opts.DateRange)
-		setBool(q, "age_invert", opts.AgeInvert)
+	if opts == nil {
+		opts = new(SubnetUtilizationOptions)
 	}
-	return r.Run[SubnetUtilizationRow](ctx, reportSubnetUtilization.ref(), q)
+	q, err := networkQuery(opts.Subnet, opts.DateRange, opts.AgeInvert)
+	if err != nil {
+		return nil, err
+	}
+	// PostgreSQL's cidr parameter requires a network address.
+	if opts.Subnet != nil {
+		q.Set("subnet", opts.Subnet.Masked().String())
+	}
+	rows, err := r.Run[SubnetUtilizationRow](ctx, reportSubnetUtilization.ref(), q)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[netip.Prefix]struct{}, len(rows))
+	for i := range rows {
+		prefix, err := netip.ParsePrefix(rows[i].Subnet)
+		if err != nil || prefix != prefix.Masked() {
+			return nil, ErrIdentityMismatch
+		}
+		if opts.Subnet != nil && (prefix.Bits() < opts.Subnet.Bits() || !opts.Subnet.Contains(prefix.Addr())) {
+			return nil, ErrIdentityMismatch
+		}
+		if _, ok := seen[prefix]; ok {
+			return nil, ErrIdentityMismatch
+		}
+		seen[prefix] = struct{}{}
+	}
+	return rows, nil
 }
 
 // DiscoveredNodesOptions filters LLDP/CDP neighbors not known as device ports.

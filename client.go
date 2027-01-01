@@ -292,7 +292,7 @@ func (c *Client) endpoint(path string, query url.Values) (*url.URL, error) {
 }
 
 func (c *Client) endpointFor(path string, query url.Values, tenant string) (*url.URL, error) {
-	u := *c.base
+	u := c.base.Clone()
 	prefix := strings.TrimRight(u.EscapedPath(), "/")
 	if tenant != "" && (strings.HasPrefix(path, "/api/") || path == "/swagger.json") {
 		prefix += "/t/" + escapeSegment(tenant)
@@ -303,7 +303,7 @@ func (c *Client) endpointFor(path string, query url.Values, tenant string) (*url
 		return nil, fmt.Errorf("netdisco: encode request path: %w", err)
 	}
 	u.Path, u.RawPath, u.RawQuery = decoded, rawPath, query.Encode()
-	return &u, nil
+	return u, nil
 }
 
 func setString(v url.Values, key, value string) {
@@ -320,12 +320,4 @@ func setInt(v url.Values, key string, value *int) {
 	if value != nil {
 		v.Set(key, strconv.Itoa(*value))
 	}
-}
-
-func cloneQuery(values url.Values) url.Values {
-	out := make(url.Values, len(values))
-	for key, items := range values {
-		out[key] = append([]string(nil), items...)
-	}
-	return out
 }

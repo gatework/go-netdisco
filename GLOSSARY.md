@@ -7,6 +7,8 @@
 | PortRef | Immutable combination of an unscoped device address and the original port name. Names are case-sensitive and unescaped. |
 | Node search result | Empty array, collections for a MAC, or IP and NetBIOS matches for an address or name. |
 | Node | A learned endpoint MAC and its sightings, not another name for a managed device. |
+| IP binding | A recorded association between an IP and MAC. A nil VRF is unknown, while an empty VRF is the default routing table. |
+| DateRange | Two ordered, inclusive calendar dates with no time zone conversion. |
 | Sighting | A node observed on a device port at recorded times; active and historical sightings differ. |
 | Port observation | Separate scoped reads of a port, related records and active-only sightings. No discovery job is sent. |
 | Port observation batch | Ordered results for up to 64 port references. Repeated ports and per-device evidence share reads for this call only. |

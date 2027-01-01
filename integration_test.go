@@ -287,6 +287,25 @@ func TestIntegration(t *testing.T) {
 						isValue(row.VLANs.Description, "fixture-vlan") && isValue(row.PortCount, 4)
 				})
 		}
+		bindings, err := reader.Nodes.BindingsByIP(ctx, netip.MustParseAddr("198.51.100.1"))
+		integrationOK(t, err)
+		if len(bindings) != 1 || bindings[0].MAC != "02:00:00:00:00:01" {
+			t.Fatalf("exact IP lookup: %+v", bindings)
+		}
+		sightings, err := reader.Nodes.SightingsByMAC(ctx, bindings[0].MAC)
+		integrationOK(t, err)
+		if !slices.ContainsFunc(sightings, func(s netdisco.NodeSighting) bool {
+			return s.Switch == ip && s.Port == port && s.PortSlaveOf != nil && s.Activity() == netdisco.ActivityCurrent
+		}) {
+			t.Fatalf("missing active location: %+v", sightings)
+		}
+		historical, err := reader.Nodes.SightingsByMAC(ctx, "02:00:00:00:00:02")
+		integrationOK(t, err)
+		if !slices.ContainsFunc(historical, func(s netdisco.NodeSighting) bool {
+			return s.Switch == ip && s.Port == port && s.Activity() == netdisco.ActivityHistorical
+		}) {
+			t.Fatalf("missing archived location: %+v", historical)
+		}
 		mac, err := reader.Nodes.Search(ctx, netdisco.NodeSearchOptions{Q: "02:00:00:00:00:01"})
 		integrationOK(t, err)
 		if rows, ok := mac.ByMAC(); !ok || len(rows.IPs) != 1 || len(rows.NetBIOS) != 1 {
@@ -327,12 +346,19 @@ func TestIntegration(t *testing.T) {
 			return row.IP == peer && row.PortCount == 2 && row.PortsInUse == 1 && row.PortsShutdown == 1
 		})
 		integrationRows(t, "IPInventory", bindIntegration(r.IPInventory, &netdisco.IPInventoryOptions{
-			Subnet: "198.51.100.0/24",
+			Subnet: new(netip.MustParsePrefix("198.51.100.0/24")),
 		}), func(row netdisco.IPInventoryRow) bool {
 			return row.IP == "198.51.100.1" && isValue(row.MAC, "02:00:00:00:00:01") && isValue(row.Active, true)
 		})
+		// The IP inventory uses strict subnet containment. The /32
+		// yields no row even though the exact binding above is present.
+		single, err := r.IPInventory(ctx, &netdisco.IPInventoryOptions{Subnet: new(netip.MustParsePrefix("198.51.100.1/32"))})
+		integrationOK(t, err)
+		if len(single) != 0 {
+			t.Fatalf("unexpected /32 IP inventory result: %+v", single)
+		}
 		integrationRows(t, "SubnetUtilization", bindIntegration(r.SubnetUtilization, &netdisco.SubnetUtilizationOptions{
-			Subnet: "198.51.100.0/24",
+			Subnet: new(netip.MustParsePrefix("198.51.100.1/24")),
 		}), func(row netdisco.SubnetUtilizationRow) bool {
 			return row.Subnet == "198.51.100.0/24" && row.SubnetSize == 256 && row.Active == 4 && row.Percent == 2
 		})

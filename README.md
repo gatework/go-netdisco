@@ -2,7 +2,7 @@
 
 A Go client for [Netdisco 2.117002](https://github.com/netdisco/netdisco/tree/29324b9b89be895d12cb2614143fc14c4b61ae88). Covers all **79 default HTTP operations**: inventory and relations, searches, reports, authentication, users, statistics and the job queue. Requires **Go 1.27+**, with no external runtime dependencies.
 
-**v0.3.0 changes the types of `ARPImport.IP` and `NodeIP.VRF`.** Use v0.2.1 for a source-compatible patch that includes the tenant replay fix. The [migration table](docs/migration.md) covers resource identifiers, node results and write safety. See the [operation matrix](docs/operations.md) for each route, input, result and role.
+**Upgrading to v0.6.0** requires [migrating subnet and date filters](docs/migration.md) in network reports and node searches. See the [operation matrix](docs/operations.md) for each route, input, result and role.
 
 ## Port observations
 
@@ -26,7 +26,7 @@ See the [migration notes](docs/migration.md) for stricter inventory and queue ch
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.5.1
+go get github.com/gatework/go-netdisco@v0.6.0
 ```
 
 ```go
@@ -117,6 +117,8 @@ for device, err := range client.Devices.All(ctx, netdisco.DeviceSearchOptions{
 
 Optional pointers distinguish omission from explicit false or zero, for example `Partial: new(false)`. Inventory changes can shift rows between paged requests.
 
+For an exact address use `client.Nodes.BindingsByIP(ctx, addr)`. For an exact hardware address use `client.Nodes.SightingsByMAC(ctx, mac)`. Each method issues one logical search and includes historical rows. Check each row's `Activity()` and `TimeLast` independently. Retain distinct VRFs and all candidate ports until your application can determine scope and freshness. See the [runnable example](example_test.go).
+
 Node search returns mutually exclusive variants. Check `result.Kind()` or use `rows, ok := result.ByMAC()` and `matches, ok := result.ByAddress()`. Each address match exposes `IP()` and `NetBIOS()` with the same two-value convention. An empty array has kind `NodeSearchEmpty`.
 
 Use `DeviceSearchOptions.Q` on its own or select explicit filters. When combining IP and another filter, set `MatchAll: new(true)`. Invalid combinations fail locally with `ErrInvalidArgument`. An unexpected response identity matches both `ErrIdentityMismatch` and `ErrInvalidResponse`. No partial collection is returned on an identity error.
@@ -124,6 +126,8 @@ Use `DeviceSearchOptions.Q` on its own or select explicit filters. When combinin
 Nullable SQL fields and unselected projected columns use pointers. Timestamps and formatted durations remain strings because upstream supplies no uniform timezone contract. Textual VLAN and speed fields remain text. Numeric counts retain integer precision; observed numeric strings, 0/1 booleans, and string-encoded JSONB are decoded centrally.
 
 ## Reports
+
+Use `ParseSubnet` and `ParseDateRange` for network report filters. Leave optional pointers nil to keep the server defaults. For a single host, use `Nodes.BindingsByIP` because the upstream IP inventory uses strict subnet containment and can omit a host queried with its own /32 or /128.
 
 Named report methods return concrete row types. `SSIDSummary(ctx)` and `SSIDPorts(ctx, "")` deliberately differ: an absent SSID selects the summary, while an explicit empty SSID selects detail rows.
 

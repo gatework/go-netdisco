@@ -3,6 +3,7 @@ package netdisco
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -43,9 +44,11 @@ type PortSearchResult struct {
 
 // Search finds ports by text, MAC, or numeric VLAN. This endpoint is not paged.
 func (s *Ports) Search(ctx context.Context, opts PortSearchOptions) ([]PortSearchResult, error) {
-	if opts.Q == "" {
-		return nil, invalidArgument("port search query is required")
+	if err := validateSearchTerm(opts.Q); err != nil {
+		return nil, err
 	}
+	// The pinned server treats larger numbers as text in the port search.
+	vlan, parseErr := strconv.ParseUint(strings.TrimSpace(opts.Q), 10, 12)
 	query := url.Values{"q": {opts.Q}}
 	setBool(query, "partial", opts.Partial)
 	setBool(query, "uplink", opts.Uplink)
@@ -56,7 +59,8 @@ func (s *Ports) Search(ctx context.Context, opts PortSearchOptions) ([]PortSearc
 		return nil, err
 	}
 	for _, r := range rows {
-		if !validDeviceIP(r.IP) || strings.TrimSpace(r.Port) == "" {
+		if !validDeviceIP(r.IP) || strings.TrimSpace(r.Port) == "" ||
+			parseErr == nil && (r.PortVLANs == nil || r.PortVLANs.VLAN != int64(vlan)) {
 			return nil, ErrIdentityMismatch
 		}
 	}
@@ -85,15 +89,21 @@ type VLANSearchResult struct {
 
 // Search returns carrying devices for a VLAN ID or name. It is not paged.
 func (s *VLANs) Search(ctx context.Context, opts VLANSearchOptions) ([]VLANSearchResult, error) {
-	if opts.Q == "" {
-		return nil, invalidArgument("VLAN search query is required")
+	if err := validateNameSearch(opts.Q); err != nil {
+		return nil, err
+	}
+	term := strings.TrimSpace(opts.Q)
+	numeric := strings.Trim(term, "0123456789") == ""
+	vlan, parseErr := strconv.ParseUint(term, 10, 12)
+	if numeric && parseErr != nil {
+		return nil, invalidArgument("VLAN must be in 0..4095")
 	}
 	rows, err := get[[]VLANSearchResult](ctx, s.owner(), apiPath("search", "vlan"), url.Values{"q": {opts.Q}})
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
-		if !validDeviceIP(r.IP) || r.VLANs == nil {
+		if !validDeviceIP(r.IP) || r.VLANs == nil || numeric && r.VLANs.VLAN != int64(vlan) {
 			return nil, ErrIdentityMismatch
 		}
 	}

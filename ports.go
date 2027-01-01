@@ -89,7 +89,7 @@ func (s *Ports) Wireless(ctx context.Context, ref PortRef) (DevicePortWireless, 
 // AggregateMaster returns this member's LAG master. No master yields HTTP 404.
 func (s *Ports) AggregateMaster(ctx context.Context, ref PortRef) (DevicePort, error) {
 	row, err := portObject[DevicePort](ctx, s.owner(), ref, "agg_master")
-	if err == nil && (!sameDevice(ref.device, row.IP) || !validPortRow(&row)) {
+	if err == nil && (!sameDevice(ref.device, row.IP) || row.Port == ref.name || !validPortRow(&row)) {
 		return DevicePort{}, ErrIdentityMismatch
 	}
 	return row, err
@@ -99,7 +99,7 @@ func (s *Ports) AggregateMaster(ctx context.Context, ref PortRef) (DevicePort, e
 // Unlike Devices.Get, this route does not add a PoE summary.
 func (s *Ports) Neighbor(ctx context.Context, ref PortRef) (Device, error) {
 	row, err := portObject[Device](ctx, s.owner(), ref, "neighbor")
-	if err == nil && !validDeviceIP(row.IP) {
+	if err == nil && (!validDeviceIP(row.IP) || row.MAC != nil && !validMAC(*row.MAC)) {
 		return Device{}, ErrIdentityMismatch
 	}
 	return row, err

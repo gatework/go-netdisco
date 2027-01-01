@@ -55,7 +55,7 @@ Only the explicitly listed mutations have business side effects. All tenant-pref
 | HTTP operation | Go call | Inputs | Result or acknowledgement | Role | Behavior |
 | --- | --- | --- | --- | --- | --- |
 | `GET /api/v1/search/device` | `Devices.Search` / `Devices.All` | `q, name, location, dns, ip, description, mac, model, os, os_ver, vendor, layers, matchall, fields, seeallcolumns, limit, offset` | `[]DeviceSearchResult` | `api` | Only paged search, IP included in projection |
-| `GET /api/v1/search/node` | `Nodes.Search` | `q, partial, deviceports, port_context, show_vendor, archived, daterange, age_invert` | `NodeSearchResult` | `api` | Empty array or MAC or address result |
+| `GET /api/v1/search/node` | `Nodes.Search`, `Nodes.BindingsByIP`, `Nodes.SightingsByMAC` | `q, partial, deviceports, port_context, show_vendor, archived, daterange, age_invert` | `NodeSearchResult`, `[]NodeIPSearchResult`, `[]NodeSighting` | `api` | Empty array or MAC or address result |
 | `GET /api/v1/search/port` | `Ports.Search` | `q, partial, uplink, descr, ethernet` | `[]PortSearchResult` | `api` | Text, MAC or VLAN join |
 | `GET /api/v1/search/vlan` | `VLANs.Search` | `q` | `[]VLANSearchResult` | `api` | Carrying devices with VLAN join |
 

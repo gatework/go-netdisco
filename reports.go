@@ -42,7 +42,7 @@ func (r *Reports) Run[T any](ctx context.Context, ref ReportRef, params url.Valu
 	if err := ref.validate(); err != nil {
 		return nil, err
 	}
-	query := cloneQuery(params)
+	query := params.Clone()
 	spec := requestSpec{method: http.MethodGet, path: apiPath("report", ref.Category, ref.Tag), query: query, allowNull: true}
 	rows, err := execute[[]T](ctx, r.client, spec, nil)
 	if err != nil {

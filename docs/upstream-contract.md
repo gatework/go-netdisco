@@ -5,7 +5,7 @@ The baseline is [Netdisco 2.117002, commit 29324b9b89be895d12cb2614143fc14c4b61a
 | Swagger category | Default operations | Public interface |
 | --- | ---: | --- |
 | Objects | 31 | `Devices`, `Ports`, `Nodes` |
-| Search | 4 | `Devices.Search`, `Ports.Search`, `Nodes.Search`, `VLANs.Search` |
+| Search | 4 | `Devices.Search`, `Ports.Search`, `Nodes.Search` (also `BindingsByIP` and `SightingsByMAC`), `VLANs.Search` |
 | Reports | 34 | 35 typed `Reports` methods; SSID summary/detail share one route |
 | Queue | 5 | `Queue.Status`, `Backends`, `Jobs`, `Submit`, `Delete` / `Clear` |
 | General | 3 | `Auth.Login`, `Auth.Logout`, `Client.Statistics` |
@@ -49,6 +49,10 @@ Handlers and database result schemas take precedence when Swagger descriptions d
 The [web hooks](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web.pm) trim fuzzy queries and discard scalar false text. A filtered device page can become an inventory listing. The [neighbor plugin](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/Plugin/Device/Neighbors.pm) skips VLAN filtering for zero.
 
 The [node search plugin](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/Plugin/Search/Node.pm) can return historical bindings through the manufacturer fallback. Inspect activity even when archived rows were not requested. [Port VLAN membership](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/Result/DevicePortVlan.pm) includes the native flag in its key. Keep repeated VLAN numbers with different native flags. The [port timestamp calculation](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/ResultSet/DevicePort.pm) uses uptime ticks. Do not treat lastchange as a collection timestamp.
+
+The web hook removes scalar `false` on searches and reports only. The [port search](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/Plugin/Search/Port.pm) takes the VLAN branch for decimal terms below 4096. Larger numbers remain eligible for text matching. The [VLAN search](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/Web/Plugin/Search/VLAN.pm) always treats decimal queries as VLAN IDs. Exact node lookups request archived records and disable partial matching, device-port matching and vendor fallback. The server checks NetBIOS names before IP addresses. A NetBIOS-only hit leaves the requested binding unresolved.
+
+The [IP inventory query](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/ResultSet/DeviceIp.pm) uses strict containment (`<<`) and selects one row per IP before limiting the result. A seeded address in the 2.117002 fixture appears in its /24 and in `Nodes.BindingsByIP`, while its own /32 returns no rows. The same strict operator applies to IPv6. Empty host-prefix inventory results cannot establish absence. The [subnet utilization query](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/Result/Virtual/SubnetUtilization.pm) uses inclusive containment (`<<= ?::cidr`). The SDK masks host bits for that report and validates unique returned network prefixes.
 
 ## Tenant forwarding and writes
 

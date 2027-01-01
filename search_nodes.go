@@ -11,7 +11,7 @@ import (
 
 // NodeSearchOptions searches for MAC, IP/prefix, NetBIOS name or DNS. ShowVendor
 // also enables a manufacturer-name fallback; it is not only a display option.
-// DateRange retains the API format "YYYY-MM-DD to YYYY-MM-DD" without timezone.
+// A nil DateRange leaves the server date filter unspecified.
 type NodeSearchOptions struct {
 	Q           string
 	Partial     *bool
@@ -19,7 +19,7 @@ type NodeSearchOptions struct {
 	PortContext *bool
 	ShowVendor  *bool
 	Archived    *bool
-	DateRange   string
+	DateRange   *DateRange
 	AgeInvert   *bool
 }
 
@@ -279,19 +279,18 @@ func (r NodeSearchResult) MarshalJSON() ([]byte, error) {
 
 // Search returns one of the typed node search variants. This endpoint is not paged.
 func (s *Nodes) Search(ctx context.Context, opts NodeSearchOptions) (NodeSearchResult, error) {
-	if opts.Q == "" {
-		return NodeSearchResult{}, invalidArgument("node search query is required")
-	}
-	if err := validateDateRange(opts.DateRange); err != nil {
+	if err := validateNameSearch(opts.Q); err != nil {
 		return NodeSearchResult{}, err
 	}
 	query := url.Values{"q": {opts.Q}}
+	if err := setDateRange(query, opts.DateRange); err != nil {
+		return NodeSearchResult{}, err
+	}
 	setBool(query, "partial", opts.Partial)
 	setBool(query, "deviceports", opts.DevicePorts)
 	setBool(query, "port_context", opts.PortContext)
 	setBool(query, "show_vendor", opts.ShowVendor)
 	setBool(query, "archived", opts.Archived)
-	setString(query, "daterange", opts.DateRange)
 	setBool(query, "age_invert", opts.AgeInvert)
 	return get[NodeSearchResult](ctx, s.owner(), apiPath("search", "node"), query)
 }

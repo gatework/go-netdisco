@@ -2,8 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -105,14 +103,16 @@ func (s *Ports) observeDevice(ctx context.Context, refs []PortRef, indices []int
 }
 
 func abortDevice(err error) bool {
-	if errors.Is(err, ErrIdentityMismatch) {
-		return true
-	}
 	request, ok := errors.AsType[*RequestError](err)
-	if ok && (request.Phase == PhaseAuthentication || request.Phase == PhaseTenantBootstrap) {
+	if !ok || request.Phase == PhaseDecode {
+		return errors.Is(err, ErrIdentityMismatch)
+	}
+	if request.Phase == PhaseAuthentication || request.Phase == PhaseTenantBootstrap {
 		return true
 	}
-	status, ok := errors.AsType[*HTTPError](err)
+	// Only a direct HTTP rejection applies to this device. A delegated
+	// transport can wrap a status from an unrelated exchange.
+	status, ok := request.cause.(*HTTPError) //nolint:errorlint // Never search the nested error chain for authorization.
 	return ok && (status.StatusCode == http.StatusUnauthorized || status.StatusCode == http.StatusForbidden)
 }
 
@@ -127,13 +127,9 @@ func distributeObservations(ctx context.Context, device Device, refs []PortRef, 
 		case out[i].Err != nil:
 			continue
 		case i != slot:
-			if err := copyObservation(&out[i].Observation, &out[slot].Observation); err != nil {
-				return err
-			}
+			out[i].Observation = out[slot].Observation.clone()
 		case assigned:
-			if err := copyObservation(&out[i].Observation.Device, &device); err != nil {
-				return err
-			}
+			out[i].Observation.Device = device.clone()
 		default:
 			out[i].Observation.Device = device
 			assigned = true
@@ -141,43 +137,3 @@ func distributeObservations(ctx context.Context, device Device, refs []PortRef, 
 	}
 	return nil
 }
-
-// Only repeated values need a deep copy. Use the model's JSON representation
-// to preserve nullable pointers and nil versus empty collections as it evolves.
-func copyObservation[T Device | PortObservation](dst, src *T) error {
-	body, err := jsonv2.Marshal(src, json.DefaultOptionsV1(), marshalCopyFields)
-	if err != nil {
-		return &diagnosticError{operation: "encode observation copy", cause: err}
-	}
-	if err := jsonv2.Unmarshal(body, dst, json.DefaultOptionsV1(), unmarshalCopyFields); err != nil {
-		return &diagnosticError{operation: "decode observation copy", cause: err}
-	}
-	return nil
-}
-
-// Treat custom values as bytes for the private round trip. Marshaling a
-// RawMessage as JSON directly can change whitespace and HTML escaping.
-var marshalCopyFields = jsonv2.WithMarshalers(jsonv2.MarshalFunc(func(fields JSONFields) ([]byte, error) {
-	var raw map[string][]byte
-	if fields != nil {
-		raw = make(map[string][]byte, len(fields))
-		for k, value := range fields {
-			raw[k] = value
-		}
-	}
-	return json.Marshal(raw)
-}))
-
-var unmarshalCopyFields = jsonv2.WithUnmarshalers(jsonv2.UnmarshalFunc(func(data []byte, fields *JSONFields) error {
-	var raw map[string][]byte
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if raw != nil {
-		*fields = make(JSONFields, len(raw))
-		for k, value := range raw {
-			(*fields)[k] = value
-		}
-	}
-	return nil
-}))

@@ -1,5 +1,11 @@
 # Verification records
 
+## 2027-01-01 · SDK v0.6.0 candidate
+
+- Local Go 1.27.5 on macOS arm64 passed `make check`, `make workflows` and integration-tagged vet and lint. The checks used an isolated temporary directory for the lint lock.
+- `make integration` passed all 79 default operations on the pinned Netdisco 2.117002 and PostgreSQL fixture. Exact lookup found the seeded binding and active and historical port sightings. The host-prefix inventory and masked subnet tests are described in the [contract](upstream-contract.md).
+- The [allocation comparison](review.md) used an in-memory transport. The fixture ran without collection workers. These checks cover stored evidence and queue effects only. They do not establish live device behavior or remote CI status.
+
 ## 2026-12-25 · SDK v0.2.1 and v0.3.0 release checks
 
 - Exported each SDK package with `apidiff` and compared v0.2.0 against v0.2.1, then v0.2.1 against v0.3.0. The patch had no incompatible Go declarations. The second comparison reported `ARPImport.IP`, `NodeIP.VRF` and the promoted `NodeIPSearchResult.VRF`. Behavioral changes require the [separate migration checks](migration.md).

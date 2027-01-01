@@ -152,10 +152,10 @@ func TestRequiredVLANIdentity(t *testing.T) {
 	ip := netip.MustParseAddr("192.0.2.1")
 	ref := mustPort(t, ip.String(), "Gi1")
 	for _, tc := range []struct {
-		field string
-		valid bool
+		field, query string
+		valid        bool
 	}{
-		{"", false}, {`"vlan":null`, false}, {`"vlan":0`, true}, {`"vlan":"4095"`, true}, {`"vlan":4096`, false},
+		{"", "100", false}, {`"vlan":null`, "100", false}, {`"vlan":0`, "00", true}, {`"vlan":"4095"`, "4095", true}, {`"vlan":4096`, "100", false},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
 			t.Parallel()
@@ -175,7 +175,7 @@ func TestRequiredVLANIdentity(t *testing.T) {
 			_, a := c.Devices.VLANs(t.Context(), ip)
 			_, b := c.Ports.VLANs(t.Context(), ref)
 			_, d := c.VLANs.Search(t.Context(), netdisco.VLANSearchOptions{Q: "lab"})
-			_, e := c.Ports.Search(t.Context(), netdisco.PortSearchOptions{Q: "100"})
+			_, e := c.Ports.Search(t.Context(), netdisco.PortSearchOptions{Q: tc.query})
 			for _, err := range []error{a, b, d, e} {
 				if (err == nil) != tc.valid || err != nil && !errors.Is(err, netdisco.ErrIdentityMismatch) {
 					t.Errorf("VLAN %s err=%v", tc.field, err)

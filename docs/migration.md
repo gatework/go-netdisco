@@ -1,5 +1,42 @@
 # Migrating go-netdisco
 
+## From v0.5.x to v0.6.0
+
+Update three option types before changing the version pin.
+
+| Options | Field | Replacement for string input |
+| --- | --- | --- |
+| `NodeSearchOptions` | `DateRange` | `*netdisco.DateRange` |
+| `IPInventoryOptions`, `SubnetUtilizationOptions` | `DateRange` | `*netdisco.DateRange` |
+| `IPInventoryOptions`, `SubnetUtilizationOptions` | `Subnet` | `*netip.Prefix` |
+
+Omit optional filters with nil. A supplied zero value is invalid. Parse only nonempty strings and propagate errors before issuing the request. Keep any application requirement for an explicit subnet.
+
+```go
+opts := netdisco.IPInventoryOptions{Limit: new(128)}
+if subnetText != "" {
+    prefix, err := netdisco.ParseSubnet(subnetText)
+    if err != nil {
+        return nil, err
+    }
+    opts.Subnet = &prefix
+}
+if dateText != "" {
+    dates, err := netdisco.ParseDateRange(dateText)
+    if err != nil {
+        return nil, err
+    }
+    opts.DateRange = &dates
+}
+return client.Reports.IPInventory(ctx, &opts)
+```
+
+- Date pairs use inclusive `YYYY-MM-DD to YYYY-MM-DD` calendar dates. Bare addresses become /32 or /128. Subnet utilization sends a masked CIDR. IP inventory preserves the supplied prefix bits and rejects a wider all-zero IPv4 network that the server would silently replace. Use `Nodes.BindingsByIP` for individual hosts.
+- The exact node methods include historical rows. Bindings and sightings are separate evidence. A NetBIOS-only response to an IP search returns `ErrIdentityMismatch`. Keep using `Nodes.Search` when you need name matching, a specific history policy, or the full variant. Apply existing access controls before any follow-up query.
+- A blank search term, scalar `"0"` or `"false"` fails locally. Numeric port searches below 4096 and numeric VLAN searches require matching VLAN joins. IP inventory validates addresses, uniqueness and limits. Subnet utilization requires unique networks at or below the requested network. Both reports reject the whole result on a bad row.
+- SSID details require the requested SSID, a valid IP and BSSID, and a joined port name. Preserve an explicitly empty SSID. The literal `"false"` is discarded by Netdisco and fails locally. Summaries require an explicit nonnegative count. Generic `Reports.Run[T]` keeps the caller's schema.
+- In net-mcp v0.31.0, migrate node search in `internal/netdisco/search.go` and both report builders in `internal/netdisco/reports_network.go`. Update both rows of the numeric port fixture in `relations_test.go` with `"port_vlans":{"vlan":100}`. Add a 48-bit `bssid` to the SSID detail fixture in `reports_test.go`. Verify both scoped and unrestricted results in the consumer before upgrading.
+
 ## From v0.4.0 to v0.5.0
 
 - The caller now closes an injected HTTP pool after all borrowers have finished. `client.CloseIdleConnections()` releases only the SDK's own pool. An injected nil transport still uses the shared default pool. A typed nil transport or a negative client timeout fails during construction.

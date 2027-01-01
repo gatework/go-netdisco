@@ -184,7 +184,7 @@ func validateDeviceFilters(query url.Values) error {
 			return invalidArgument("device search filter would be dropped by the server")
 		}
 	}
-	if mac := query.Get("mac"); mac != "" && !validSearchMAC(mac) {
+	if mac := query.Get("mac"); mac != "" && searchMAC(mac) == "" {
 		return invalidArgument("device search requires a nonzero 48-bit MAC")
 	}
 	for _, value := range query["layers"] {
@@ -193,10 +193,14 @@ func validateDeviceFilters(query url.Values) error {
 			return invalidArgument("device search layer must be in 1..7")
 		}
 	}
-	return validateSubnet(query.Get("ip"), false)
+	if ip := query.Get("ip"); ip != "" {
+		_, err := ParseSubnet(ip)
+		return err
+	}
+	return nil
 }
 
-func validSearchMAC(value string) bool {
+func searchMAC(value string) string {
 	var mac net.HardwareAddr
 	var err error
 	if len(value) == 12 {
@@ -204,7 +208,14 @@ func validSearchMAC(value string) bool {
 	} else {
 		mac, err = net.ParseMAC(value)
 	}
-	return err == nil && len(mac) == 6 && mac.String() != "00:00:00:00:00:00"
+	if err != nil || len(mac) != 6 {
+		return ""
+	}
+	canonical := mac.String()
+	if canonical == "00:00:00:00:00:00" {
+		return ""
+	}
+	return canonical
 }
 
 func (opts DeviceSearchOptions) query() (url.Values, error) {
@@ -317,7 +328,7 @@ func (s *Devices) All(ctx context.Context, opts DeviceSearchOptions) iter.Seq2[D
 		}
 		seen := make(map[netip.Addr]struct{})
 		current := page
-		query := cloneQuery(baseQuery)
+		query := baseQuery.Clone()
 		for {
 			if err := ctx.Err(); err != nil {
 				yield(DeviceSearchResult{}, err)

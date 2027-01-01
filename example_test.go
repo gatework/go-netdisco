@@ -145,3 +145,55 @@ func ExampleNodeSearchResult() {
 	}
 	// Output: 192.0.2.12 02:00:00:00:00:01
 }
+
+func ExampleParseDateRange() {
+	dates, err := netdisco.ParseDateRange("2026-11-01 to 2026-11-07")
+	if err != nil {
+		panic(err)
+	}
+	prefix, err := netdisco.ParseSubnet("192.0.2.0/24")
+	if err != nil {
+		panic(err)
+	}
+	opts := netdisco.IPInventoryOptions{Subnet: &prefix, DateRange: &dates}
+	fmt.Println(opts.Subnet, opts.DateRange)
+	// Output: 192.0.2.0/24 2026-11-01 to 2026-11-07
+}
+
+func ExampleNodes_BindingsByIP() {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("q") {
+		case "192.0.2.9":
+			_, _ = io.WriteString(w, `{"macs":[{"ip":"192.0.2.9","mac":"02:00:00:00:00:01","active":true,"vrf":"lab"}]}`)
+		case "02:00:00:00:00:01":
+			_, _ = io.WriteString(w, `{"sightings":[{"mac":"02:00:00:00:00:01","switch":"192.0.2.1","port":"Gi1","vlan":"100","active":false}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	c, err := netdisco.New(server.URL)
+	if err != nil {
+		panic(err)
+	}
+	defer c.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	bindings, err := c.Nodes.BindingsByIP(ctx, netip.MustParseAddr("192.0.2.9"))
+	if err != nil {
+		panic(err)
+	}
+	for _, binding := range bindings {
+		if binding.VRF == nil || *binding.VRF != "lab" {
+			continue
+		}
+		sightings, err := c.Nodes.SightingsByMAC(ctx, binding.MAC)
+		if err != nil {
+			panic(err)
+		}
+		for _, sighting := range sightings {
+			fmt.Println(binding.Activity(), sighting.Activity(), sighting.Switch, sighting.Port)
+		}
+	}
+	// Output: current historical 192.0.2.1 Gi1
+}

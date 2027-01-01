@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.6.0] - 2027-01-01
+
+### Breaking changes
+
+- Use `*netip.Prefix` for both network report subnet filters and `*DateRange` for the two reports and node searches. Parse text with `ParseSubnet` and `ParseDateRange`. See [migration notes](docs/migration.md).
+
+### Added
+
+- Look up exact IP bindings and MAC sightings with `Nodes.BindingsByIP` and `Nodes.SightingsByMAC`. Both include historical evidence.
+
+### Fixed
+
+- Reject unusable search terms, wrong VLAN joins, malformed neighbors, self-referential aggregation masters, out-of-scope or duplicate network report rows, and mismatched SSID report shapes.
+- Keep nested transport failures local to their port. Avoid JSON round trips when copying batch observations. See [measurements](docs/review.md).
+
 ## [0.5.1] - 2026-12-27
 
 - Upgrade development checks to go-standards v1.4.0. Validate the module declaration, tracked workspaces and effective architecture rules. The Netdisco API is unchanged.

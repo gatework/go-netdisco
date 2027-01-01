@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"reflect"
@@ -372,10 +373,10 @@ func TestReportsQueryParameters(t *testing.T) {
 			return reportEmpty(r.PortUtilization(ctx, &netdisco.PortUtilizationOptions{AgeNum: new(2), AgeUnit: "weeks"}))
 		}},
 		{"IP inventory", url.Values{"subnet": {"2001:db8::/64"}, "daterange": {"2026-01-01 to 2026-02-01"}, "age_invert": {"false"}, "never": {"false"}, "limit": {"32"}}, func(r *netdisco.Reports, ctx context.Context) error {
-			return reportEmpty(r.IPInventory(ctx, &netdisco.IPInventoryOptions{Subnet: "2001:db8::/64", DateRange: "2026-01-01 to 2026-02-01", AgeInvert: new(false), Never: new(false), Limit: new(32)}))
+			return reportEmpty(r.IPInventory(ctx, &netdisco.IPInventoryOptions{Subnet: new(netip.MustParsePrefix("2001:db8::/64")), DateRange: new(mustDates(t, "2026-01-01 to 2026-02-01")), AgeInvert: new(false), Never: new(false), Limit: new(32)}))
 		}},
 		{"subnets", url.Values{"subnet": {"10.0.0.0/8"}, "daterange": {"2026-01-01 to 2026-02-01"}, "age_invert": {"true"}}, func(r *netdisco.Reports, ctx context.Context) error {
-			return reportEmpty(r.SubnetUtilization(ctx, &netdisco.SubnetUtilizationOptions{Subnet: "10.0.0.0/8", DateRange: "2026-01-01 to 2026-02-01", AgeInvert: new(true)}))
+			return reportEmpty(r.SubnetUtilization(ctx, &netdisco.SubnetUtilizationOptions{Subnet: new(netip.MustParsePrefix("10.0.0.0/8")), DateRange: new(mustDates(t, "2026-01-01 to 2026-02-01")), AgeInvert: new(true)}))
 		}},
 		{"discovered nodes", url.Values{"remote_id": {"edge & core"}, "remote_type": {"AP:%", "IP Phone"}, "aps": {"false"}, "phones": {"true"}, "matchall": {"true"}}, func(r *netdisco.Reports, ctx context.Context) error {
 			return reportEmpty(r.DiscoveredNodes(ctx, &netdisco.DiscoveredNodesOptions{RemoteID: "edge & core", RemoteTypes: []string{"AP:%", "IP Phone"}, IncludeAPs: new(false), IncludePhones: new(true), MatchAll: new(true)}))
@@ -530,7 +531,11 @@ func TestIPInventoryIPv6Never(t *testing.T) {
 		return fixtureResponse(200, "[]"), nil
 	})
 	for _, subnet := range []string{"2001:db8::1", "2001:db8::/64"} {
-		if _, err := c.Reports.IPInventory(t.Context(), &netdisco.IPInventoryOptions{Subnet: subnet, Never: new(true)}); err == nil {
+		prefix, err := netdisco.ParseSubnet(subnet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Reports.IPInventory(t.Context(), &netdisco.IPInventoryOptions{Subnet: &prefix, Never: new(true)}); err == nil {
 			t.Errorf("allowed unused addresses in %q", subnet)
 		}
 	}

@@ -93,7 +93,7 @@ func (s *Ports) observePort(ctx context.Context, ref PortRef) (PortObservation, 
 	if o.AggregateMaster, err = optionalRelation(s.AggregateMaster(ctx, ref)); err != nil {
 		return PortObservation{}, err
 	}
-	if o.AggregateMaster != nil && (o.AggregateMaster.Port == ref.name || o.Port.SlaveOf != nil && o.AggregateMaster.Port != *o.Port.SlaveOf) {
+	if o.AggregateMaster != nil && o.Port.SlaveOf != nil && o.AggregateMaster.Port != *o.Port.SlaveOf {
 		return PortObservation{}, ErrIdentityMismatch
 	}
 	if o.Neighbor, err = optionalRelation(s.Neighbor(ctx, ref)); err != nil {

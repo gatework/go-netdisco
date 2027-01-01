@@ -1,5 +1,26 @@
 # Review of go-netdisco and the Netdisco gateway
 
+## SDK v0.6.0
+
+The review followed login, tenant routing and retry limits through inventory, topology and report queries, then checked queue, import and user operations against the disposable fixture. No additional writes were introduced. The significant changes affect read evidence and result ownership.
+
+| Finding | Regression coverage |
+| --- | --- |
+| A delegated transport's nested authorization error invalidated unrelated ports. | `TestObserveBatchDelegatedErrors` and `TestPorts_ObserveBatchFailureScope` distinguish delegated failures from direct denials. |
+| Searches accepted dropped terms and unrelated VLAN joins. A caller had to distinguish IP bindings from NetBIOS name hits manually. | `TestRejectedSearchInputs`, `TestNumericVLANSearch` and `TestExactNodeLookupRejectsMismatches` cover local rejection and full-result validation. |
+| Network reports trusted every row and SSID detail could silently decode a summary. | `TestIPInventoryScope`, `TestSubnetUtilizationScope` and `TestSSIDReportShapes` exercise wrong identities, duplicates, limits and response branches. |
+
+On Go 1.27.5, macOS arm64, Apple M5, the following are medians from six 200 ms samples using the same synthetic transport. The baseline was `a60109d` with the repeated-port benchmark added. The candidate uses typed copies. Each batch contains 16 input positions. Host load varied, so these measurements describe allocations only.
+
+| Input | HTTP calls per batch | Baseline bytes | Candidate bytes | Baseline allocations | Candidate allocations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 distinct ports on one device | 82 | 313,562 | 283,484 | 3,466.5 | 3,252 |
+| One port repeated 16 times | 7 | 137,888 | 62,062 | 1,284 | 620 |
+
+```sh
+GOWORK=off go test -run '^$' -bench '^BenchmarkObserve' -benchmem -count=6 -benchtime=200ms .
+```
+
 ## SDK v0.3.1 and gateway v0.6.1
 
 | Reproduced behavior | Regression check |

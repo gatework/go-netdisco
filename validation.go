@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -36,40 +38,87 @@ func invalidResponse(reason string) error {
 
 func validVLAN(vlan int) bool { return vlan >= 0 && vlan <= 4095 }
 
-func validateDateRange(value string) error {
-	if value == "" {
-		return nil
-	}
+// DateRange is an inclusive pair of calendar dates without a time zone.
+// Construct one with ParseDateRange. The zero value is invalid.
+type DateRange struct{ text string }
+
+// ParseDateRange parses "YYYY-MM-DD to YYYY-MM-DD", including a single day.
+func ParseDateRange(value string) (DateRange, error) {
 	start, end, ok := strings.Cut(value, " to ")
 	from, firstErr := time.Parse(time.DateOnly, start)
 	to, lastErr := time.Parse(time.DateOnly, end)
-	if !ok || firstErr != nil || lastErr != nil || from.After(to) {
-		return invalidArgument("expected an ordered YYYY-MM-DD to YYYY-MM-DD range")
+	if !ok || firstErr != nil || lastErr != nil || from.Year() == 0 || from.After(to) {
+		return DateRange{}, invalidArgument("expected an ordered YYYY-MM-DD to YYYY-MM-DD range")
+	}
+	return DateRange{text: value}, nil
+}
+
+// Valid reports whether both calendar dates were parsed successfully.
+func (d DateRange) Valid() bool { return d.text != "" }
+
+// String returns Netdisco's date pair or the empty string for the zero value.
+func (d DateRange) String() string { return d.text }
+
+// MarshalText encodes a valid range using the API's calendar format.
+func (d DateRange) MarshalText() ([]byte, error) {
+	if !d.Valid() {
+		return nil, invalidArgument("invalid date range")
+	}
+	return []byte(d.text), nil
+}
+
+// UnmarshalText replaces d only after both dates have been validated.
+func (d *DateRange) UnmarshalText(text []byte) error {
+	dates, err := ParseDateRange(string(text))
+	if err != nil {
+		return err
+	}
+	*d = dates
+	return nil
+}
+
+func setDateRange(q url.Values, dates *DateRange) error {
+	if dates != nil {
+		if !dates.Valid() {
+			return invalidArgument("invalid date range")
+		}
+		q.Set("daterange", dates.String())
 	}
 	return nil
 }
 
-// A bare address is a single-host subnet. An omitted subnet keeps server defaults.
-func validateSubnet(value string, ipv4Only bool) error {
-	if value == "" {
-		return nil
-	}
-	var addr netip.Addr
+// ParseSubnet accepts a CIDR prefix or a bare, unscoped host address.
+// Bare addresses receive /32 or /128. Prefixes retain their address bits.
+func ParseSubnet(value string) (netip.Prefix, error) {
 	if strings.Contains(value, "/") {
 		prefix, err := netip.ParsePrefix(value)
 		if err != nil {
-			return invalidArgument("invalid subnet prefix")
+			return netip.Prefix{}, invalidArgument("invalid subnet prefix")
 		}
-		addr = prefix.Addr()
-	} else {
-		var err error
-		addr, err = netip.ParseAddr(value)
-		if err != nil || addr.Zone() != "" {
-			return invalidArgument("invalid subnet address")
-		}
+		return prefix, nil
 	}
-	if ipv4Only && !addr.Is4() {
-		return invalidArgument("unused address inventory requires IPv4")
+	addr, err := netip.ParseAddr(value)
+	if err != nil || addr.Zone() != "" {
+		return netip.Prefix{}, invalidArgument("invalid subnet address")
+	}
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
+}
+
+func validateSearchTerm(q string) error {
+	switch strings.TrimSpace(q) {
+	case "", "0", "false":
+		return invalidArgument("search term would be dropped by the server")
+	}
+	return nil
+}
+
+// The node and VLAN plugins require a word character even in wildcard mode.
+func validateNameSearch(q string) error {
+	if err := validateSearchTerm(q); err != nil {
+		return err
+	}
+	if !strings.ContainsFunc(q, func(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) }) {
+		return invalidArgument("search term requires a word character")
 	}
 	return nil
 }

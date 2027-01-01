@@ -224,7 +224,7 @@ func TestNodeSearchTypedVariants(t *testing.T) {
 			}))
 			defer server.Close()
 			c := newClient(t, server.URL)
-			got, err := c.Nodes.Search(t.Context(), netdisco.NodeSearchOptions{Q: "host & alias", DevicePorts: new(false), PortContext: new(true), DateRange: "2026-11-01 to 2026-11-07"})
+			got, err := c.Nodes.Search(t.Context(), netdisco.NodeSearchOptions{Q: "host & alias", DevicePorts: new(false), PortContext: new(true), DateRange: new(mustDates(t, "2026-11-01 to 2026-11-07"))})
 			if err != nil || got.Kind() != tc.kind {
 				t.Fatalf("search = %+v, %v", got, err)
 			}

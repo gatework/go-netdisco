@@ -3,6 +3,7 @@ package netdisco
 import (
 	"context"
 	"net/url"
+	"strings"
 )
 
 // SSIDSummaryRow counts instances sharing an SSID and broadcast status.
@@ -88,16 +89,49 @@ func (r *Reports) APRadioChannelPower(ctx context.Context) ([]APRadioChannelPowe
 
 // SSIDInventory returns the wireless SSID summary report.
 func (r *Reports) SSIDInventory(ctx context.Context) ([]SSIDSummaryRow, error) {
-	return r.Run[SSIDSummaryRow](ctx, reportSSIDInventory.ref(), nil)
+	return r.ssidCounts(ctx, reportSSIDInventory)
 }
 
 // SSIDSummary counts port SSID instances by SSID and broadcast status.
 func (r *Reports) SSIDSummary(ctx context.Context) ([]SSIDSummaryRow, error) {
-	return r.Run[SSIDSummaryRow](ctx, reportPortSSID.ref(), nil)
+	return r.ssidCounts(ctx, reportPortSSID)
 }
 
 // SSIDPorts lists the ports advertising ssid. An empty string selects the empty
 // SSID; it is not the summary request, which omits the parameter entirely.
 func (r *Reports) SSIDPorts(ctx context.Context, ssid string) ([]SSIDPortRow, error) {
-	return r.Run[SSIDPortRow](ctx, reportPortSSID.ref(), url.Values{"ssid": {ssid}})
+	if ssid == "false" {
+		return nil, invalidArgument("server would discard the SSID parameter")
+	}
+	rows, err := r.Run[SSIDPortRow](ctx, reportPortSSID.ref(), url.Values{"ssid": {ssid}})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.SSID == nil || *row.SSID != ssid || !validDeviceIP(row.IP) || !validMAC(row.BSSID) || row.Port == nil || strings.TrimSpace(row.Port.Port) == "" {
+			return nil, ErrIdentityMismatch
+		}
+	}
+	return rows, nil
+}
+
+func (r *Reports) ssidCounts(ctx context.Context, report reportID) ([]SSIDSummaryRow, error) {
+	// A detail row and a summary share the same route and columns. Require
+	// count explicitly so a detail response cannot look like a zero total.
+	rows, err := r.Run[struct {
+		SSID      *string `json:"ssid"`
+		Broadcast *bool   `json:"broadcast"`
+		Count     *int64  `json:"count"`
+	}](ctx, report.ref(), nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SSIDSummaryRow, len(rows))
+	for i, row := range rows {
+		if row.Count == nil || *row.Count < 0 {
+			return nil, invalidResponse("missing or negative SSID count")
+		}
+		out[i] = SSIDSummaryRow{SSID: row.SSID, Broadcast: row.Broadcast, Count: *row.Count}
+	}
+	return out, nil
 }

@@ -235,3 +235,31 @@ func BenchmarkObserveBatch(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkObserveRepeatedPort(b *testing.B) {
+	ref, err := netdisco.NewPortRef(netip.MustParseAddr("192.0.2.1"), "Gi1")
+	if err != nil {
+		b.Fatal(err)
+	}
+	refs := make([]netdisco.PortRef, 16)
+	for i := range refs {
+		refs[i] = ref
+	}
+	calls := 0
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return batchResponse(r), nil
+	})
+	c, err := netdisco.New("https://example.test", netdisco.WithHTTPClient(&http.Client{Transport: rt}))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		results, err := c.Ports.ObserveBatch(b.Context(), refs)
+		if err != nil || len(results) != len(refs) || results[len(results)-1].Err != nil {
+			b.Fatalf("batch failed: %v", err)
+		}
+	}
+	b.ReportMetric(float64(calls)/float64(b.N), "requests/op")
+}

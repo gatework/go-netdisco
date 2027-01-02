@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.8.0] - 2027-01-02
+
+### Added
+
+- Evaluate authorized IP or MAC evidence with `LocateEndpoint`. Supply the time, maximum age and lookup completeness. The result retains historical rows, distinguishes uncertainty from conflicts and exposes a single position only when supported.
+- Apply `BindingsForIP` and `SightingsForMAC` to existing node search results with your own archive policy.
+- Reuse `PortObservation.State` locally. `PortState.AssessLink` interprets administration, operation, spanning tree and error-disable evidence separately.
+
+### Changed
+
+- Both link projections treat zero ifIndex as unknown and reject out-of-range indices. Topology reads reject missing lists and malformed addresses while preserving links beyond a VLAN filter.
+- Exact lookups reject invalid learning router addresses and negative port MAC counts. See [migration notes](docs/migration.md) for behavior and struct changes.
+
 ## [0.7.0] - 2027-01-01
 
 ### Added

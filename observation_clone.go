@@ -73,10 +73,17 @@ func (p DevicePortProperties) clone() DevicePortProperties {
 	return p
 }
 
-func (n Node) clone() Node {
-	detach(&n.Active, &n.PortIsUplink, &n.PortIsMaster, &n.PortRemoteIsWAP, &n.PortRemoteIsPhone, &n.NeighborIsDevice)
-	detach(&n.PortRemoteIP, &n.PortSlaveOf, &n.LAGRemoteIP, &n.TimeFirst, &n.TimeRecent, &n.TimeLast)
+func (n NodePortContext) clone() NodePortContext {
+	detach(&n.PortIsUplink, &n.PortIsMaster, &n.PortRemoteIsWAP, &n.PortRemoteIsPhone, &n.NeighborIsDevice)
+	detach(&n.PortRemoteIP, &n.PortSlaveOf, &n.LAGRemoteIP)
 	detach(&n.PortMACCount)
+	return n
+}
+
+func (n Node) clone() Node {
+	n.NodePortContext = n.NodePortContext.clone()
+	detach(&n.Active)
+	detach(&n.TimeFirst, &n.TimeRecent, &n.TimeLast)
 	n.IPs = slices.Clone(n.IPs)
 	for i := range n.IPs {
 		ip := &n.IPs[i]

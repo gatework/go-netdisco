@@ -1,5 +1,17 @@
 # Review of go-netdisco and the Netdisco gateway
 
+## SDK v0.8.0
+
+The review followed a troubleshooting request from an address search to a switch port and the link evidence on that port. The HTTP surface still has 79 operations.
+
+| Risk | Change and verification |
+| --- | --- |
+| Repeating a lookup to change archive policy could change the evidence. An older binding could sort ahead of the relevant one. | `node_lookup_test.go` reuses a single response. `endpoint_test.go` checks explicit selection, completeness, history, unknown VRFs, repeated keys, independent activity and nanosecond boundaries. |
+| A live link could have STP blocking, or a switch might report a zero index. | `link_test.go` and `port_state_test.go` cover the separate signals, IF-MIB limits and equivalent local and network projections. |
+| An incomplete topology could appear empty. Filtering by VLAN could leave legitimate links outside the displayed node set. | `devices_test.go` covers missing arrays and invalid addresses. The disposable server exercises filtered links and an aggregate member with a recent MAC sighting. |
+
+Mixed compact, dotted and separated MAC spellings already parse on Go 1.27. The nested identity tests cover both equivalent and conflicting values. The duplicate compact parser was removed.
+
 ## SDK v0.7.0
 
 We followed authentication and tenant routing through device and queue targets, then compared port, search and report evidence with the 2.117002 fixture. The [operation matrix](operations.md) still covers 79 operations. Composite reads use existing endpoints.

@@ -124,3 +124,53 @@ func TestNumericVLANSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractExactSearch(t *testing.T) {
+	t.Parallel()
+	ip := netip.MustParseAddr("192.0.2.1")
+	for _, tc := range []struct {
+		query, body string
+		want        error
+	}{
+		{"192.0.2.1", `{"macs":[{"ip":"192.0.2.1","mac":"0200.0000.0001","active":false}]}`, nil},
+		{"192.0.2.1", `{"macs":[{"ip":"192.0.2.1","mac":"0200.0000.0001","nbname":"test"}]}`, netdisco.ErrIdentityMismatch},
+		{"192.0.2.1", `{"macs":[{"ip":"192.0.2.1","mac":"0200.0000.0001","router_ip":"invalid"}]}`, netdisco.ErrInvalidResponse},
+		{endpointMAC, `{"sightings":[{"switch":"192.0.2.2","port":"Gi1","vlan":"01","mac":"020000000001","active":false}]}`, nil},
+		{endpointMAC, `{"sightings":[{"switch":"192.0.2.2","port":"Gi1","vlan":"01","mac":"020000000001","port_mac_count":-1}]}`, netdisco.ErrInvalidResponse},
+		{endpointMAC, `{"ips":[]}`, netdisco.ErrInvalidResponse},
+	} {
+		calls := 0
+		c := transportClient(t, func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Query().Get("archived") != "false" {
+				t.Fatal("unexpected archive policy")
+			}
+			return fixtureResponse(http.StatusOK, tc.body), nil
+		})
+		search, err := c.Nodes.Search(t.Context(), netdisco.NodeSearchOptions{Q: tc.query, Archived: new(false), Partial: new(false)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.query == endpointMAC {
+			rows, e := search.SightingsForMAC(tc.query)
+			if !errors.Is(e, tc.want) || e == nil && (len(rows) != 1 || rows[0].Activity() != netdisco.ActivityHistorical) {
+				t.Fatalf("%+v %v", rows, e)
+			}
+			if e == nil {
+				rows[0].Port = "edited"
+				original, _ := search.ByMAC()
+				if original.Sightings[0].Port != "Gi1" {
+					t.Fatal("shared slice")
+				}
+			}
+		} else {
+			rows, e := search.BindingsForIP(ip)
+			if !errors.Is(e, tc.want) || e == nil && (len(rows) != 1 || rows[0].Activity() != netdisco.ActivityHistorical) {
+				t.Fatalf("%+v %v", rows, e)
+			}
+		}
+		if calls != 1 {
+			t.Fatalf("%d calls", calls)
+		}
+	}
+}

@@ -95,6 +95,8 @@ type NeighborOptions struct {
 }
 
 // Neighbors returns the server's map without pruning links or inferring edges.
+// Both lists must be present. Each node and link endpoint must identify an
+// unscoped IP, even when filtering removed one or both nodes from a link.
 func (s *Devices) Neighbors(ctx context.Context, ip netip.Addr, opts NeighborOptions) (NeighborMap, error) {
 	if err := validateDevice(ip); err != nil {
 		return NeighborMap{}, err
@@ -113,8 +115,24 @@ func (s *Devices) Neighbors(ctx context.Context, ip netip.Addr, opts NeighborOpt
 	setInt(query, "hops", opts.Hops)
 	setInt(query, "vlan", opts.VLAN)
 	result, err := get[NeighborMap](ctx, s.owner(), devicePath(ip, "neighbors"), query)
-	if err == nil && result.CenterNode != nil && !sameDevice(ip, *result.CenterNode) {
+	if err != nil {
+		return NeighborMap{}, err
+	}
+	if result.CenterNode != nil && !sameDevice(ip, *result.CenterNode) {
 		return NeighborMap{}, ErrIdentityMismatch
 	}
-	return result, err
+	if result.Data.Nodes == nil || result.Data.Links == nil {
+		return NeighborMap{}, invalidResponse("neighbor map requires nodes and links")
+	}
+	for _, node := range result.Data.Nodes {
+		if !validDeviceIP(node.ID) {
+			return NeighborMap{}, ErrIdentityMismatch
+		}
+	}
+	for _, link := range result.Data.Links {
+		if !validDeviceIP(link.FromID) || !validDeviceIP(link.ToID) {
+			return NeighborMap{}, ErrIdentityMismatch
+		}
+	}
+	return result, nil
 }

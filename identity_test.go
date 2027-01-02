@@ -24,7 +24,9 @@ func TestCanonicalDevicePaths(t *testing.T) {
 			return batchResponse(r), nil
 		case "GET " + base + "/nodes", "GET " + base + "/ports":
 			return fixtureResponse(200, "[]"), nil
-		case "GET " + base + "/neighbors", "PUT " + base + "/nodes", "PUT " + base + "/arps":
+		case "GET " + base + "/neighbors":
+			return fixtureResponse(200, `{"data":{"nodes":[],"links":[]}}`), nil
+		case "PUT " + base + "/nodes", "PUT " + base + "/arps":
 			return fixtureResponse(200, "{}"), nil
 		case "DELETE " + base + "/jobs":
 			return fixtureResponse(200, `{"deleted":0}`), nil

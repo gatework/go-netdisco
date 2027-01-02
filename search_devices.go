@@ -2,7 +2,6 @@ package netdisco
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"iter"
@@ -201,13 +200,7 @@ func validateDeviceFilters(query url.Values) error {
 }
 
 func searchMAC(value string) string {
-	var mac net.HardwareAddr
-	var err error
-	if len(value) == 12 {
-		mac, err = hex.DecodeString(value)
-	} else {
-		mac, err = net.ParseMAC(value)
-	}
+	mac, err := net.ParseMAC(value)
 	if err != nil || len(mac) != 6 {
 		return ""
 	}

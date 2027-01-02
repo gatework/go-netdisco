@@ -182,6 +182,11 @@ func (c *Client) credentialExchange(ctx context.Context, flight *loginFlight) (*
 	if err := validateAPIKey(grant.APIKey); err != nil {
 		return nil, unconfirmed(invalidResponse("invalid login token"))
 	}
+	// The API can omit the username. A grant naming another account
+	// must never publish its token or session cookies to this client.
+	if grant.Username != "" && grant.Username != c.username {
+		return nil, unconfirmed(ErrIdentityMismatch)
+	}
 	candidate.token = grant.token()
 	return candidate, nil
 }

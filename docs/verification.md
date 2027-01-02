@@ -1,5 +1,12 @@
 # Verification records
 
+## 2027-01-01 · SDK v0.7.0 candidate
+
+- Compared the exported surface with v0.6.0 using `apidiff`. All declarations are additive. The [migration guide](migration.md) covers behavior changes that compilation cannot detect.
+- On macOS arm64, the candidate passed `make check workflows` on Go 1.27.5, integration-tagged vet and lint, unit tests with Go 1.27.0 and short fuzz runs for all six targets.
+- The disposable 2.117002 stack passed `make integration` with the independent 79-operation manifest. A temporary net-mcp v0.32.0 copy passed the internal packages, selected CLI checks and Docker tests after migration. Synthetic bad rows were tested separately from visibility checks. IPv6 /64 size survived JSON projection and numeric validation.
+- These runs use stored inventory and disposable services. They do not sample production switches.
+
 ## 2027-01-01 · SDK v0.6.0 candidate
 
 - Local Go 1.27.5 on macOS arm64 passed `make check`, `make workflows` and integration-tagged vet and lint. The checks used an isolated temporary directory for the lint lock.

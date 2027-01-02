@@ -140,10 +140,10 @@ func TestSSIDReportShapes(t *testing.T) {
 
 func TestSubnetUtilizationScope(t *testing.T) {
 	t.Parallel()
-	const valid = `{"subnet":"2001:db8::/64"}`
+	const valid = `{"subnet":"2001:db8::/64","subnet_size":"18446744073709551616","active":0,"percent":0}`
 	for _, extra := range []string{"2001:db8::/65", "2001:db8::/63", "2001:db8:1::/64", "2001:db8::1/64", "192.0.2.0/24", "2001:db8::/064", "2001:0db8::/64", "bad"} {
 		c := transportClient(t, func(*http.Request) (*http.Response, error) {
-			return fixtureResponse(200, "["+valid+`,{"subnet":"`+extra+`"}]`), nil
+			return fixtureResponse(200, "["+valid+`,{"subnet":"`+extra+`","subnet_size":"9223372036854775808","active":0,"percent":0}]`), nil
 		})
 		got, err := c.Reports.SubnetUtilization(t.Context(), &netdisco.SubnetUtilizationOptions{Subnet: new(netip.MustParsePrefix("2001:db8::1/64"))})
 		if extra == "2001:db8::/65" {

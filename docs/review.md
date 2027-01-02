@@ -1,5 +1,18 @@
 # Review of go-netdisco and the Netdisco gateway
 
+## SDK v0.7.0
+
+We followed authentication and tenant routing through device and queue targets, then compared port, search and report evidence with the 2.117002 fixture. The [operation matrix](operations.md) still covers 79 operations. Composite reads use existing endpoints.
+
+| Risk | Design and regression checks |
+| --- | --- |
+| Port dashboards fetched topology and endpoints just to show a link. A related 404 could cause a port eviction. | `Ports.State` uses three GETs. `port_state_test.go` and `observation_error_test.go` check scope, cancellation, retained causes and duplicate slots. |
+| A flattened MAC lookup could pair old sightings with current IPs or lose VRFs. Local time during a clock change could identify two instants. | `GroupNodeEvidence` keeps two ordered lists per MAC. `ParseObservationTime` distinguishes an unknown zone from invalid data. See [observation semantics](observation.md). |
+| Mapped IPv4 input reached different device paths. Repeated VLAN memberships could disagree on tagging. | `identity_test.go` covers equivalent addresses and membership keys from [DevicePortVlan](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/Result/DevicePortVlan.pm). Login grants also check an explicit account before session publication. |
+| An invalid row could follow valid rows. Numeric zero masked missing columns. | `reports_integrity_test.go` exercises identities, joins, filters and measurements. Named reports use nullable wire columns where presence matters. The public rows retain their field types. [SubnetUtilization](https://github.com/netdisco/netdisco/blob/29324b9b89be895d12cb2614143fc14c4b61ae88/lib/App/Netdisco/DB/Result/Virtual/SubnetUtilization.pm) uses the entire address space. Large IPv6 values allow for decimal formatting on the wire. |
+
+The SDK leaves visibility, freshness thresholds, retry decisions and selection of a preferred endpoint with the application. A successful sequence of GETs cannot establish a transactionally consistent inventory revision.
+
 ## SDK v0.6.0
 
 The review followed login, tenant routing and retry limits through inventory, topology and report queries, then checked queue, import and user operations against the disposable fixture. No additional writes were introduced. The significant changes affect read evidence and result ownership.

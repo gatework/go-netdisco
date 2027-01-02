@@ -5,6 +5,9 @@
 | Device | An inventory record identified by its canonical IP. Interface addresses are Device IP records. |
 | Port | A physical or logical interface identified by device IP and the server's port name. Port names may contain slashes. |
 | PortRef | Immutable combination of an unscoped device address and the original port name. Names are case-sensitive and unescaped. |
+| PortState | Link fields, optional ifIndex and device discovery timestamp from three scoped reads. |
+| NodeEvidence | Independent ordered bindings and sightings for a canonical MAC. Rows can span VRFs and times. |
+| Shared failure | A device-wide batch error that invalidates all observations for one device. |
 | Node search result | Empty array, collections for a MAC, or IP and NetBIOS matches for an address or name. |
 | Node | A learned endpoint MAC and its sightings, not another name for a managed device. |
 | IP binding | A recorded association between an IP and MAC. A nil VRF is unknown, while an empty VRF is the default routing table. |

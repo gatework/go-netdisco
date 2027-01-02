@@ -44,7 +44,7 @@ func (s *Devices) ImportNodes(ctx context.Context, ip netip.Addr, entries []Node
 			return fmt.Errorf("%w: node entry %d requires a port, VLAN in 0..4095 and 48-bit MAC", ErrInvalidArgument, i)
 		}
 	}
-	_, err := send[emptyAck](ctx, s.owner(), http.MethodPut, apiPath("object", "device", ip.String(), "nodes"), nil, entries)
+	_, err := send[emptyAck](ctx, s.owner(), http.MethodPut, devicePath(ip, "nodes"), nil, entries)
 	return err
 }
 
@@ -62,6 +62,6 @@ func (s *Devices) ImportARPs(ctx context.Context, ip netip.Addr, entries []ARPIm
 			return fmt.Errorf("%w: arp entry %d requires a unicast IP and 48-bit MAC", ErrInvalidArgument, i)
 		}
 	}
-	_, err := send[emptyAck](ctx, s.owner(), http.MethodPut, apiPath("object", "device", ip.String(), "arps"), nil, entries)
+	_, err := send[emptyAck](ctx, s.owner(), http.MethodPut, devicePath(ip, "arps"), nil, entries)
 	return err
 }

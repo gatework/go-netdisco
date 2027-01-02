@@ -47,9 +47,7 @@ func (s *Ports) ObserveBatch(ctx context.Context, refs []PortRef) ([]PortObserva
 	for _, ip := range devices {
 		indices := groups[ip]
 		if err := s.observeDevice(ctx, refs, indices, out); err != nil {
-			for _, i := range indices {
-				out[i] = PortObservationResult{Err: err}
-			}
+			invalidateObservations(refs, indices, out, err)
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -62,7 +60,7 @@ func (s *Ports) observeDevice(ctx context.Context, refs []PortRef, indices []int
 	ip := refs[indices[0]].device
 	device, err := s.client.Devices.Get(ctx, ip)
 	if err != nil {
-		return err
+		return &ObservationError{Step: ObservationStepDevice, Err: err}
 	}
 	first := make(map[string]int, len(indices))
 	loaded := false
@@ -90,7 +88,7 @@ func (s *Ports) observeDevice(ctx context.Context, refs []PortRef, indices []int
 	}
 	nodes, err := s.client.observeNodes(ctx, ip)
 	if err != nil {
-		return err
+		return &ObservationError{Step: ObservationStepNodes, Err: err}
 	}
 	// OnDevice validates all rows, including those for unrelated ports.
 	for i := range nodes {

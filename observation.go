@@ -59,7 +59,7 @@ func (s *Ports) Observe(ctx context.Context, ref PortRef) (PortObservation, erro
 	defer cancel()
 	device, err := c.Devices.Get(ctx, ref.device)
 	if err != nil {
-		return PortObservation{}, err
+		return PortObservation{}, &ObservationError{Step: ObservationStepDevice, Err: err}
 	}
 	o, err := s.observePort(ctx, ref)
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Ports) Observe(ctx context.Context, ref PortRef) (PortObservation, erro
 	o.Device = device
 	rows, err := c.observeNodes(ctx, ref.device)
 	if err != nil {
-		return PortObservation{}, err
+		return PortObservation{}, &ObservationError{Step: ObservationStepNodes, Err: err}
 	}
 	for i := range rows {
 		if rows[i].Port == ref.name {
@@ -84,23 +84,20 @@ func (s *Ports) Observe(ctx context.Context, ref PortRef) (PortObservation, erro
 func (s *Ports) observePort(ctx context.Context, ref PortRef) (PortObservation, error) {
 	var o PortObservation
 	var err error
-	if o.Port, err = s.Get(ctx, ref); err != nil {
-		return PortObservation{}, err
-	}
-	if o.Properties, err = optionalRelation(s.Properties(ctx, ref)); err != nil {
+	if o.Port, o.Properties, err = s.portDetails(ctx, ref); err != nil {
 		return PortObservation{}, err
 	}
 	if o.AggregateMaster, err = optionalRelation(s.AggregateMaster(ctx, ref)); err != nil {
-		return PortObservation{}, err
+		return PortObservation{}, &ObservationError{Step: ObservationStepAggregateMaster, Err: err}
 	}
 	if o.AggregateMaster != nil && o.Port.SlaveOf != nil && o.AggregateMaster.Port != *o.Port.SlaveOf {
-		return PortObservation{}, ErrIdentityMismatch
+		return PortObservation{}, &ObservationError{Step: ObservationStepAggregateMaster, Err: ErrIdentityMismatch}
 	}
 	if o.Neighbor, err = optionalRelation(s.Neighbor(ctx, ref)); err != nil {
-		return PortObservation{}, err
+		return PortObservation{}, &ObservationError{Step: ObservationStepNeighbor, Err: err}
 	}
 	if o.VLANs, err = s.PortVLANs(ctx, ref); err != nil {
-		return PortObservation{}, err
+		return PortObservation{}, &ObservationError{Step: ObservationStepVLANs, Err: err}
 	}
 	o.Nodes = []Node{}
 	return o, nil

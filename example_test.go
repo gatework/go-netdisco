@@ -197,3 +197,30 @@ func ExampleNodes_BindingsByIP() {
 	}
 	// Output: current historical 192.0.2.1 Gi1
 }
+
+func ExampleParseObservationTime() {
+	raw := "2026-12-31 20:15:00-08"
+	at, known, err := netdisco.ParseObservationTime(&raw, nil)
+	fmt.Println(at.Format(time.RFC3339), known, err)
+	// Output: 2027-01-01T04:15:00Z true <nil>
+}
+
+func ExampleGroupNodeEvidence() {
+	// Pass only rows the caller is allowed to see.
+	bindings := []netdisco.NodeIPSearchResult{
+		{MAC: "0200.0000.0001", IP: "192.0.2.5", VRF: new("blue")},
+		{MAC: "02:00:00:00:00:01", IP: "192.0.2.6", Active: new(false)},
+	}
+	sightings := []netdisco.NodeSighting{
+		{MAC: "020000000001", Switch: "192.0.2.10", Port: "Gi1", VLAN: "10"},
+	}
+	groups, err := netdisco.GroupNodeEvidence(bindings, sightings)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, group := range groups {
+		fmt.Println(group.MAC, len(group.Bindings), len(group.Sightings))
+	}
+	// Output: 02:00:00:00:00:01 2 1
+}

@@ -74,17 +74,61 @@ type APRadioChannelPowerRow struct {
 
 // APChannelDistribution counts wireless radios on each nonzero channel.
 func (r *Reports) APChannelDistribution(ctx context.Context) ([]APChannelDistributionRow, error) {
-	return r.Run[APChannelDistributionRow](ctx, reportAPChannelDistribution.ref(), nil)
+	type wire struct {
+		APChannelDistributionRow
+		Channel *int64 `json:"channel"`
+		Count   *int64 `json:"ch_count"`
+	}
+	return r.project(ctx, reportAPChannelDistribution, nil, func(v wire) (APChannelDistributionRow, error) {
+		if v.Channel == nil || *v.Channel <= 0 {
+			return APChannelDistributionRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.Channel, v.Count) {
+			return APChannelDistributionRow{}, invalidResponse("missing or negative report measurement")
+		}
+		out := v.APChannelDistributionRow
+		out.Channel = *v.Channel
+		out.Count = *v.Count
+		return out, nil
+	})
 }
 
 // APClients counts learned clients for each wireless access-point port.
 func (r *Reports) APClients(ctx context.Context) ([]APClientsRow, error) {
-	return r.Run[APClientsRow](ctx, reportAPClients.ref(), nil)
+	type wire struct {
+		APClientsRow
+		MACCount *int64 `json:"mac_count"`
+	}
+	return r.project(ctx, reportAPClients, nil, func(v wire) (APClientsRow, error) {
+		if v.Ports == nil || !reportPort(v.IP, v.Ports.Port) {
+			return APClientsRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.MACCount) {
+			return APClientsRow{}, invalidResponse("missing or negative report measurement")
+		}
+		out := v.APClientsRow
+		out.MACCount = *v.MACCount
+		return out, nil
+	})
 }
 
 // APRadioChannelPower returns all radio channel and power observations.
 func (r *Reports) APRadioChannelPower(ctx context.Context) ([]APRadioChannelPowerRow, error) {
-	return r.Run[APRadioChannelPowerRow](ctx, reportAPRadioChannelPower.ref(), nil)
+	type wire struct {
+		APRadioChannelPowerRow
+		Channel *int64 `json:"channel"`
+	}
+	return r.project(ctx, reportAPRadioChannelPower, nil, func(v wire) (APRadioChannelPowerRow, error) {
+		if !reportPort(v.IP, v.Port) {
+			return APRadioChannelPowerRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.Channel) {
+			return APRadioChannelPowerRow{}, invalidResponse("missing or negative report measurement")
+		}
+		out := v.APRadioChannelPowerRow
+		out.Channel = *v.Channel
+		return out, nil
+	})
 }
 
 // SSIDInventory returns the wireless SSID summary report.

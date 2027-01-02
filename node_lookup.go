@@ -30,7 +30,7 @@ func (s *Nodes) BindingsByIP(ctx context.Context, ip netip.Addr) ([]NodeIPSearch
 		if !ok {
 			continue
 		}
-		if !sameDevice(ip, binding.IP) {
+		if !sameDevice(ip, binding.IP) || searchMAC(binding.MAC) == "" {
 			return nil, ErrIdentityMismatch
 		}
 		bindings = append(bindings, *binding)

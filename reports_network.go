@@ -2,8 +2,10 @@ package netdisco
 
 import (
 	"context"
+	"math"
 	"net/netip"
 	"net/url"
+	"strings"
 )
 
 // IPInventoryRow is the server-selected binding for one IP. Time values retain
@@ -63,12 +65,41 @@ type DuplicatePrivateNetworkRow struct {
 
 // NodesWithMultipleIPs lists nodes with multiple active IP bindings.
 func (r *Reports) NodesWithMultipleIPs(ctx context.Context) ([]NodeMultipleIPsRow, error) {
-	return r.Run[NodeMultipleIPsRow](ctx, reportNodesWithMultipleIPs.ref(), nil)
+	type wire struct {
+		NodeMultipleIPsRow
+		IPCount *int64 `json:"ip_count"`
+	}
+	return r.project(ctx, reportNodesWithMultipleIPs, nil, func(v wire) (NodeMultipleIPsRow, error) {
+		if searchMAC(v.MAC) == "" || !reportPort(v.Switch, v.Port) {
+			return NodeMultipleIPsRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.IPCount) {
+			return NodeMultipleIPsRow{}, invalidResponse("missing or negative report measurement")
+		}
+		out := v.NodeMultipleIPsRow
+		out.IPCount = *v.IPCount
+		return out, nil
+	})
 }
 
 // DuplicatePrivateNetworks lists private subnets reported more than once.
 func (r *Reports) DuplicatePrivateNetworks(ctx context.Context) ([]DuplicatePrivateNetworkRow, error) {
-	return r.Run[DuplicatePrivateNetworkRow](ctx, reportDuplicatePrivateNetworks.ref(), nil)
+	type wire struct {
+		DuplicatePrivateNetworkRow
+		Count *int64 `json:"count"`
+	}
+	return r.project(ctx, reportDuplicatePrivateNetworks, nil, func(v wire) (DuplicatePrivateNetworkRow, error) {
+		if !reportCounts(v.Count) {
+			return DuplicatePrivateNetworkRow{}, invalidResponse("missing or negative report measurement")
+		}
+		prefix, err := netip.ParsePrefix(v.Subnet)
+		if err != nil || prefix != prefix.Masked() {
+			return DuplicatePrivateNetworkRow{}, ErrIdentityMismatch
+		}
+		out := v.DuplicatePrivateNetworkRow
+		out.Count = *v.Count
+		return out, nil
+	})
 }
 
 // IPInventoryOptions selects a subnet's device and node address bindings.
@@ -137,6 +168,9 @@ func (r *Reports) IPInventory(ctx context.Context, opts *IPInventoryOptions) ([]
 		if err != nil || ip.Zone() != "" || opts.Subnet != nil && !opts.Subnet.Contains(ip) && !opts.Subnet.Contains(ip.Unmap()) {
 			return nil, ErrIdentityMismatch
 		}
+		if mac := rows[i].MAC; mac != nil && !validMAC(*mac) {
+			return nil, ErrIdentityMismatch
+		}
 		ip = ip.Unmap()
 		if _, ok := seen[ip]; ok {
 			return nil, ErrIdentityMismatch
@@ -168,10 +202,17 @@ func (r *Reports) SubnetUtilization(ctx context.Context, opts *SubnetUtilization
 	if opts.Subnet != nil {
 		q.Set("subnet", opts.Subnet.Masked().String())
 	}
-	rows, err := r.Run[SubnetUtilizationRow](ctx, reportSubnetUtilization.ref(), q)
+	type wire struct {
+		Subnet     string   `json:"subnet"`
+		SubnetSize *float64 `json:"subnet_size"`
+		Active     *int64   `json:"active"`
+		Percent    *float64 `json:"percent"`
+	}
+	rows, err := r.Run[wire](ctx, reportSubnetUtilization.ref(), q)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]SubnetUtilizationRow, len(rows))
 	seen := make(map[netip.Prefix]struct{}, len(rows))
 	for i := range rows {
 		prefix, err := netip.ParsePrefix(rows[i].Subnet)
@@ -185,8 +226,18 @@ func (r *Reports) SubnetUtilization(ctx context.Context, opts *SubnetUtilization
 			return nil, ErrIdentityMismatch
 		}
 		seen[prefix] = struct{}{}
+		row := rows[i]
+		// The server computes 2^(address width - prefix length), including for IPv6.
+		size := math.Ldexp(1, prefix.Addr().BitLen()-prefix.Bits())
+		// Decimal formatting can round a large IPv6 network size in transit.
+		if row.SubnetSize == nil || math.Abs(*row.SubnetSize-size) > size*1e-12 ||
+			!reportCounts(row.Active) || float64(*row.Active) > size ||
+			row.Percent == nil || *row.Percent < 0 || *row.Percent > 100 {
+			return nil, invalidResponse("invalid subnet utilization")
+		}
+		out[i] = SubnetUtilizationRow{Subnet: row.Subnet, SubnetSize: *row.SubnetSize, Active: *row.Active, Percent: *row.Percent}
 	}
-	return rows, nil
+	return out, nil
 }
 
 // DiscoveredNodesOptions filters LLDP/CDP neighbors not known as device ports.
@@ -202,13 +253,21 @@ type DiscoveredNodesOptions struct {
 func (r *Reports) DiscoveredNodes(ctx context.Context, opts *DiscoveredNodesOptions) ([]DiscoveredNodeRow, error) {
 	q := url.Values{}
 	if opts != nil {
+		if opts.RemoteID != "" && !reportTerm(opts.RemoteID) {
+			return nil, invalidArgument("invalid remote ID")
+		}
 		setString(q, "remote_id", opts.RemoteID)
 		for _, value := range opts.RemoteTypes {
+			if strings.TrimSpace(value) == "" || (len(opts.RemoteTypes) == 1 && value == "false") {
+				return nil, invalidArgument("invalid remote type")
+			}
 			q.Add("remote_type", value)
 		}
 		setBool(q, "aps", opts.IncludeAPs)
 		setBool(q, "phones", opts.IncludePhones)
 		setBool(q, "matchall", opts.MatchAll)
 	}
-	return r.Run[DiscoveredNodeRow](ctx, reportDiscoveredNodes.ref(), q)
+	return r.checked(ctx, reportDiscoveredNodes, q, func(row *DiscoveredNodeRow) bool {
+		return reportPort(row.IP, row.Port) && (row.RemoteIP == nil || validDeviceIP(*row.RemoteIP))
+	})
 }

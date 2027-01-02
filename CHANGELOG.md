@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0] - 2027-01-01
+
+### Added
+
+- Read link state, ifIndex and discovery time with `Ports.State` in three business requests. Use `ParseObservationTime` to resolve timestamps and `GroupNodeEvidence` to group visible IP bindings and sightings by MAC.
+- Inspect `ObservationError` for the failed resource, batch scope and any earlier port failure.
+
+### Changed
+
+- For composite port reads, `IsNotFound` now confirms only a missing port. Check [migration notes](docs/migration.md) before using absence to evict state.
+- Reject incomplete named reports, unusable report filters, duplicate VLAN memberships, zero MACs in exact lookups and login grants naming another account. Custom `Reports.Run[T]` keeps caller-defined schemas.
+- Route IPv4-mapped device addresses consistently across inventory, import and device job operations.
+
 ## [0.6.0] - 2027-01-01
 
 ### Breaking changes

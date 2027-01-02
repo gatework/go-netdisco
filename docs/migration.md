@@ -1,5 +1,15 @@
 # Migrating go-netdisco
 
+## From v0.6.x to v0.7.0
+
+Existing method signatures remain available. Migrate code that infers absence from an HTTP status or substitutes zero for missing data. Applications coming from v0.5.x also need the filter changes below.
+
+1. For `State`, `Observe` and each `ObserveBatch` entry, use `IsNotFound(err)` to decide whether the port itself is missing. Inspect `errors.AsType[*netdisco.ObservationError](err)` for the failed step. If `Shared` is true, discard this device's observations. `Prior` preserves an earlier port error for diagnosis. A matching 404 deep in the chain can belong to another resource.
+2. Call `Ports.State` when only link state is needed. Treat missing properties as an unknown ifIndex. Supply the installation location to `ParseObservationTime` for offset-free timestamps and check both the error and the known flag. Group only authorized evidence. See the [port and endpoint guide](observation.md).
+3. Provide complete named report rows. For example, `VLANInventory` needs `vlan`, `dcount` and `pcount`, with explicit zero values accepted. `SubnetUtilization` requires a network, its full address count, active count and percentage. IPv6 sizes can exceed `uint64`. Keep the floating-point representation in JSON adapters. Validate every row before publishing a page. A malformed table returns no rows and an error matching `ErrInvalidResponse`. Custom plugins can use `Reports.Run[T]` with their own schema and checks.
+4. For port utilization, use an age from 1 through 31 and one of `days`, `weeks`, `months` or `years`. Omit either field to use its default. Check `ErrInvalidArgument` for blank report terms and scalar `"false"` filters that the server drops. A failed filter must never silently broaden a query.
+5. Expect unmapped IPv4 device paths, including imports and job removal. Correct duplicate membership keys at the source. The native flag is part of the key. A zero MAC cannot identify an endpoint. Verify account spelling when a login response identifies another user. Treat the unconfirmed exchange as a reconciliation case before retrying.
+
 ## From v0.5.x to v0.6.0
 
 Update three option types before changing the version pin.

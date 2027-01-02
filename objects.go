@@ -78,16 +78,19 @@ func validateDevice(ip netip.Addr) error {
 	return nil
 }
 
+func devicePath(ip netip.Addr, relation string) string {
+	if relation == "" {
+		return apiPath("object", "device", ip.Unmap().String())
+	}
+	return apiPath("object", "device", ip.Unmap().String(), relation)
+}
+
 func deviceObject[T any](ctx context.Context, c *Client, ip netip.Addr, relation string) (T, error) {
 	if err := validateDevice(ip); err != nil {
 		var zero T
 		return zero, err
 	}
-	parts := []string{"object", "device", ip.String()}
-	if relation != "" {
-		parts = append(parts, relation)
-	}
-	return get[T](ctx, c, apiPath(parts...), nil)
+	return get[T](ctx, c, devicePath(ip, relation), nil)
 }
 
 func portObject[T any](ctx context.Context, c *Client, ref PortRef, relation string) (T, error) {

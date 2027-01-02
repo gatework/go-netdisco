@@ -72,7 +72,7 @@ func (s *Nodes) OnDevice(ctx context.Context, ip netip.Addr, opts DeviceNodesOpt
 		return nil, err
 	}
 	setBool(query, "port_context", opts.PortContext)
-	rows, err := get[[]Node](ctx, s.owner(), apiPath("object", "device", ip.String(), "nodes"), query)
+	rows, err := get[[]Node](ctx, s.owner(), devicePath(ip, "nodes"), query)
 	if err != nil {
 		return nil, err
 	}

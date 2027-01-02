@@ -160,3 +160,26 @@ func (v *DevicePortVLAN) UnmarshalJSON(data []byte) error {
 	*v = DevicePortVLAN{IP: row.IP, Port: row.Port, VLAN: *row.VLAN, Native: *row.Native, EgressTag: *row.EgressTag, Creation: row.Creation, LastDiscover: row.LastDiscover, VLANType: row.VLANType}
 	return nil
 }
+
+// checkedMemberships runs after every row has matched the same device.
+// Native and non-native entries for one VLAN can coexist. Egress tagging
+// is an attribute, so a repeated key cannot describe a second membership.
+func checkedMemberships(rows []DevicePortVLAN, err error) ([]DevicePortVLAN, error) {
+	if err != nil || len(rows) < 2 {
+		return rows, err
+	}
+	type membership struct {
+		port   string
+		vlan   int64
+		native bool
+	}
+	seen := make(map[membership]struct{}, len(rows))
+	for _, row := range rows {
+		key := membership{port: row.Port, vlan: row.VLAN, native: row.Native}
+		if _, found := seen[key]; found {
+			return nil, ErrIdentityMismatch
+		}
+		seen[key] = struct{}{}
+	}
+	return rows, nil
+}

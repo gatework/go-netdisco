@@ -77,44 +77,85 @@ type ErrorDisabledPortRow struct {
 
 // DuplexMismatches lists connected ports whose duplex settings differ.
 func (r *Reports) DuplexMismatches(ctx context.Context) ([]DuplexMismatchRow, error) {
-	return r.Run[DuplexMismatchRow](ctx, reportDuplexMismatches.ref(), nil)
+	return r.checked(ctx, reportDuplexMismatches, nil, func(row *DuplexMismatchRow) bool {
+		return reportPort(row.LeftIP, row.LeftPort) && reportPort(row.RightIP, row.RightPort)
+	})
 }
 
 // HalfDuplexPorts lists operational ports in half-duplex mode.
 func (r *Reports) HalfDuplexPorts(ctx context.Context) ([]HalfDuplexPortRow, error) {
-	return r.Run[HalfDuplexPortRow](ctx, reportHalfDuplexPorts.ref(), nil)
+	return r.checked(ctx, reportHalfDuplexPorts, nil, func(row *HalfDuplexPortRow) bool {
+		return reportPort(row.IP, row.Port)
+	})
 }
 
 // AdministrativelyDownPorts lists ports disabled by configuration.
 func (r *Reports) AdministrativelyDownPorts(ctx context.Context) ([]AdministrativelyDownPortRow, error) {
-	return r.Run[AdministrativelyDownPortRow](ctx, reportAdministrativelyDownPorts.ref(), nil)
+	return r.checked(ctx, reportAdministrativelyDownPorts, nil, func(row *AdministrativelyDownPortRow) bool {
+		return reportPort(row.IP, row.Port)
+	})
 }
 
 // BlockingPorts lists operational ports blocked or broken by spanning tree.
 func (r *Reports) BlockingPorts(ctx context.Context) ([]BlockingPortRow, error) {
-	return r.Run[BlockingPortRow](ctx, reportBlockingPorts.ref(), nil)
+	return r.checked(ctx, reportBlockingPorts, nil, func(row *BlockingPortRow) bool {
+		return reportPort(row.IP, row.Port)
+	})
 }
 
 // ErrorDisabledPorts lists ports and their reported error-disable causes.
 func (r *Reports) ErrorDisabledPorts(ctx context.Context) ([]ErrorDisabledPortRow, error) {
-	return r.Run[ErrorDisabledPortRow](ctx, reportErrorDisabledPorts.ref(), nil)
+	return r.checked(ctx, reportErrorDisabledPorts, nil, func(row *ErrorDisabledPortRow) bool {
+		return reportPort(row.IP, row.Port)
+	})
 }
 
 // PortUtilizationOptions controls how long a port must be down to count as free.
 // Unset values use the server defaults of 3 months.
 type PortUtilizationOptions struct {
-	AgeNum  *int
-	AgeUnit string
+	AgeNum  *int   // 1 through 31
+	AgeUnit string // days, weeks, months or years
 }
 
 // PortUtilization returns usage counts for each device's physical ports.
 func (r *Reports) PortUtilization(ctx context.Context, opts *PortUtilizationOptions) ([]PortUtilizationRow, error) {
 	q := url.Values{}
 	if opts != nil {
+		if opts.AgeNum != nil && (*opts.AgeNum < 1 || *opts.AgeNum > 31) {
+			return nil, invalidArgument("port age must be between 1 and 31")
+		}
+		switch opts.AgeUnit {
+		case "", "days", "weeks", "months", "years":
+		default:
+			return nil, invalidArgument("invalid port age unit")
+		}
 		setInt(q, "age_num", opts.AgeNum)
 		setString(q, "age_unit", opts.AgeUnit)
 	}
-	return r.Run[PortUtilizationRow](ctx, reportPortUtilization.ref(), q)
+	type wire struct {
+		PortUtilizationRow
+		PortCount     *int64 `json:"port_count"`
+		PortsInUse    *int64 `json:"ports_in_use"`
+		PortsShutdown *int64 `json:"ports_shutdown"`
+		PortsFree     *int64 `json:"ports_free"`
+	}
+	return r.project(ctx, reportPortUtilization, q, func(v wire) (PortUtilizationRow, error) {
+		if !validDeviceIP(v.IP) {
+			return PortUtilizationRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.PortCount, v.PortsInUse, v.PortsShutdown, v.PortsFree) {
+			return PortUtilizationRow{}, invalidResponse("missing or negative report measurement")
+		}
+		if max(*v.PortsInUse, *v.PortsShutdown, *v.PortsFree) > *v.PortCount {
+			return PortUtilizationRow{}, invalidResponse("port count exceeds device total")
+		}
+		out := v.PortUtilizationRow
+		out.PortCount = *v.PortCount
+		out.PortsInUse = *v.PortsInUse
+		out.PortsShutdown = *v.PortsShutdown
+		out.PortsFree = *v.PortsFree
+		return out, nil
+	})
 }
 
 // PortsWithMultipleNodes lists non-wireless ports with multiple active nodes.
@@ -125,5 +166,19 @@ func (r *Reports) PortsWithMultipleNodes(ctx context.Context, vlan *int) ([]Port
 		return nil, invalidArgument("VLAN must be in 0..4095")
 	}
 	setInt(q, "vlan", vlan)
-	return r.Run[PortMultipleNodesRow](ctx, reportPortsWithMultipleNodes.ref(), q)
+	type wire struct {
+		PortMultipleNodesRow
+		MACCount *int64 `json:"mac_count"`
+	}
+	return r.project(ctx, reportPortsWithMultipleNodes, q, func(v wire) (PortMultipleNodesRow, error) {
+		if !reportPort(v.IP, v.Port) {
+			return PortMultipleNodesRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.MACCount) {
+			return PortMultipleNodesRow{}, invalidResponse("missing or negative report measurement")
+		}
+		out := v.PortMultipleNodesRow
+		out.MACCount = *v.MACCount
+		return out, nil
+	})
 }

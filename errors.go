@@ -53,12 +53,19 @@ func (e *RequestError) Unwrap() error { return e.cause }
 // NotFound reports whether this exchange established resource absence.
 func (e *RequestError) NotFound() bool { return e != nil && e.notFound }
 
+func (e *RequestError) resourceAbsent() bool { return e.NotFound() }
+
 // IsNotFound reports a complete 404 response to the requested business GET.
+// For composite port reads, only a port GET establishes port absence.
+// A device-wide batch failure takes precedence over earlier port errors.
 // A nested transport status, login failure or incomplete body cannot establish
 // absence. Wrapping the returned error with %w preserves its provenance.
 func IsNotFound(err error) bool {
-	e, ok := errors.AsType[*RequestError](err)
-	return ok && e.NotFound()
+	e, ok := errors.AsType[interface {
+		error
+		resourceAbsent() bool
+	}](err)
+	return ok && e.resourceAbsent()
 }
 
 // Transport and decoder errors can include full URLs or data. Preserve the

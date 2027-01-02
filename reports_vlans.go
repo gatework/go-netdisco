@@ -3,6 +3,7 @@ package netdisco
 import (
 	"context"
 	"net/url"
+	"strings"
 )
 
 // VLANMismatchRow preserves the source report's distinct representations:
@@ -61,22 +62,78 @@ type DeviceVLANCountRow struct {
 
 // VLANMismatches compares VLAN memberships at the ends of device links.
 func (r *Reports) VLANMismatches(ctx context.Context) ([]VLANMismatchRow, error) {
-	return r.Run[VLANMismatchRow](ctx, reportVLANMismatches.ref(), nil)
+	return r.checked(ctx, reportVLANMismatches, nil, func(row *VLANMismatchRow) bool {
+		return vlanEndpoint(row.LeftIP, row.LeftPort, row.LeftVLANs) &&
+			vlanEndpoint(row.RightIP, row.RightPort, row.RightVLANs)
+	})
+}
+
+func vlanEndpoint(ip, port *string, vlans []string) bool {
+	if ip == nil || port == nil || !reportPort(*ip, *port) {
+		return false
+	}
+	for _, label := range vlans {
+		text, _ := strings.CutPrefix(label, "n:")
+		if _, ok := nodeVLAN(text); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// The two summaries group the same counts by one name or a list of names.
+type vlanTotals[D *string | []string] struct {
+	VLAN        *int64 `json:"vlan"`
+	Description D      `json:"description"`
+	Devices     *int64 `json:"dcount"`
+	Ports       *int64 `json:"pcount"`
+}
+
+func (v vlanTotals[D]) validate() error {
+	if v.VLAN == nil || !validVLANID(*v.VLAN) {
+		return ErrIdentityMismatch
+	}
+	if !reportCounts(v.Devices, v.Ports) {
+		return invalidResponse("missing or negative VLAN count")
+	}
+	return nil
 }
 
 // VLANInventory counts devices and ports carrying each VLAN name.
 func (r *Reports) VLANInventory(ctx context.Context) ([]VLANInventoryRow, error) {
-	return r.Run[VLANInventoryRow](ctx, reportVLANInventory.ref(), nil)
+	return r.project(ctx, reportVLANInventory, nil, func(v vlanTotals[*string]) (VLANInventoryRow, error) {
+		if err := v.validate(); err != nil {
+			return VLANInventoryRow{}, err
+		}
+		return VLANInventoryRow{VLAN: *v.VLAN, Description: v.Description, DeviceCount: *v.Devices, PortCount: *v.Ports}, nil
+	})
 }
 
 // VLANMultipleNames lists VLAN IDs having multiple descriptions.
 func (r *Reports) VLANMultipleNames(ctx context.Context) ([]VLANMultipleNamesRow, error) {
-	return r.Run[VLANMultipleNamesRow](ctx, reportVLANMultipleNames.ref(), nil)
+	return r.project(ctx, reportVLANMultipleNames, nil, func(v vlanTotals[[]string]) (VLANMultipleNamesRow, error) {
+		if err := v.validate(); err != nil {
+			return VLANMultipleNamesRow{}, err
+		}
+		return VLANMultipleNamesRow{VLAN: *v.VLAN, Descriptions: v.Description, DeviceCount: *v.Devices, PortCount: *v.Ports}, nil
+	})
 }
 
 // DeviceVLANCount counts known VLANs per device.
 func (r *Reports) DeviceVLANCount(ctx context.Context) ([]DeviceVLANCountRow, error) {
-	return r.Run[DeviceVLANCountRow](ctx, reportDeviceVLANCount.ref(), nil)
+	type wire struct {
+		IP    string `json:"ip"`
+		VLANs *int64 `json:"vlans"`
+	}
+	return r.project(ctx, reportDeviceVLANCount, nil, func(v wire) (DeviceVLANCountRow, error) {
+		if !validDeviceIP(v.IP) {
+			return DeviceVLANCountRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.VLANs) {
+			return DeviceVLANCountRow{}, invalidResponse("missing or negative VLAN count")
+		}
+		return DeviceVLANCountRow{IP: v.IP, VLANs: *v.VLANs}, nil
+	})
 }
 
 // PortsWithMostVLANs lists ports carrying more than threshold VLANs. A nil
@@ -87,7 +144,21 @@ func (r *Reports) PortsWithMostVLANs(ctx context.Context, threshold *int) ([]Por
 		return nil, invalidArgument("VLAN threshold must not be negative")
 	}
 	setInt(q, "threshold", threshold)
-	return r.Run[PortVLANCountRow](ctx, reportPortsWithMostVLANs.ref(), q)
+	type wire struct {
+		PortVLANCountRow
+		VLANs *int64 `json:"vlans"`
+	}
+	return r.project(ctx, reportPortsWithMostVLANs, q, func(v wire) (PortVLANCountRow, error) {
+		if !reportPort(v.IP, v.Port) {
+			return PortVLANCountRow{}, ErrIdentityMismatch
+		}
+		if !reportCounts(v.VLANs) {
+			return PortVLANCountRow{}, invalidResponse("missing or negative report measurement")
+		}
+		out := v.PortVLANCountRow
+		out.VLANs = *v.VLANs
+		return out, nil
+	})
 }
 
 // VLANsOnlyOnUplinks lists VLANs with no native access port. chunkSize controls
@@ -123,6 +194,21 @@ func (r *Reports) vlanList(ctx context.Context, id reportID, chunkSize *int, sin
 	}
 	q := url.Values{}
 	setInt(q, "chunk_size", chunkSize)
+	if since != "" && !reportTerm(since) {
+		return nil, invalidArgument("invalid report interval")
+	}
 	setString(q, "since", since)
-	return r.Run[DeviceVLANListRow](ctx, id.ref(), q)
+	return r.checked(ctx, id, q, func(row *DeviceVLANListRow) bool {
+		if !validDeviceIP(row.IP) || row.VLANs == nil {
+			return false
+		}
+		for _, chunk := range row.VLANs {
+			for text := range strings.SplitSeq(chunk, ",") {
+				if _, ok := nodeVLAN(strings.TrimSpace(text)); !ok {
+					return false
+				}
+			}
+		}
+		return true
+	})
 }

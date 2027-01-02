@@ -39,7 +39,7 @@ func (s *Ports) ActiveNodesWithAge(ctx context.Context, ref PortRef) ([]NodeWith
 
 // PortVLANs returns tagged and untagged VLAN associations for a port.
 func (s *Ports) PortVLANs(ctx context.Context, ref PortRef) ([]DevicePortVLAN, error) {
-	return portRows(ctx, s.owner(), ref, "port_vlans", func(r *DevicePortVLAN, ref PortRef) bool { return ref.matches(r.IP, r.Port) && validVLANID(r.VLAN) })
+	return checkedMemberships(portRows(ctx, s.owner(), ref, "port_vlans", func(r *DevicePortVLAN, ref PortRef) bool { return ref.matches(r.IP, r.Port) }))
 }
 
 // VLANs returns the device VLAN records associated with a port.

@@ -2,9 +2,27 @@
 
 A Go client for [Netdisco 2.117002](https://github.com/netdisco/netdisco/tree/29324b9b89be895d12cb2614143fc14c4b61ae88). Covers all **79 default HTTP operations**: inventory and relations, searches, reports, authentication, users, statistics and the job queue. Requires **Go 1.27+**, with no external runtime dependencies.
 
-**Upgrading to v0.6.0** requires [migrating subnet and date filters](docs/migration.md) in network reports and node searches. See the [operation matrix](docs/operations.md) for each route, input, result and role.
+**Upgrading to v0.7.0** changes [how port absence and report errors are handled](docs/migration.md). See the [operation matrix](docs/operations.md) for each route, input, result and role.
 
 ## Port observations
+
+Use [`Ports.State`](docs/observation.md) for a link dashboard. It reads the device, the exact port and its optional properties under one deadline. No discovery jobs are scheduled.
+
+```go
+state, err := client.Ports.State(ctx, ref)
+if err != nil {
+    return err
+}
+at, known, err := netdisco.ParseObservationTime(state.LastDiscover, zone)
+if err != nil {
+    return err
+}
+if known {
+    fmt.Println(state.Address, state.Port, at)
+}
+```
+
+For endpoint investigations, filter bindings and sightings by the caller's access before passing them to `GroupNodeEvidence`. Inspect each list separately for activity, VRF and timestamps.
 
 `Ports.Observe(ctx, ref)` combines the device, port, properties, aggregate master, neighbor, VLAN membership and active-only sightings with IP bindings. A missing optional relation yields nil. A failed read or identity conflict rejects the observation. The component reads share a deadline and can reflect different collection times.
 
@@ -26,7 +44,7 @@ See the [migration notes](docs/migration.md) for stricter inventory and queue ch
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.6.0
+go get github.com/gatework/go-netdisco@v0.7.0
 ```
 
 ```go
@@ -81,7 +99,7 @@ A client is safe for concurrent use. Create it once per identity and tenant; do 
 | Module | Operations |
 | --- | --- |
 | `Devices` | Device lookup, IPs, ports, VLANs, modules, PoE, SSIDs, topology, node/ARP imports, job deletion, device search |
-| `Ports` | Port lookup, single and batch observations, nodes and ages, VLANs, logs, power, wireless, properties, aggregate master, neighbor, last node, port search |
+| `Ports` | Port lookup and state, single and batch observations, nodes and ages, VLANs, logs, power, wireless, properties, aggregate master, neighbor, last node, port search |
 | `Nodes` / `VLANs` | Node sightings on a device/in a VLAN; MAC, IP, DNS, NetBIOS and VLAN searches |
 | `Reports` | 35 typed methods for 34 report routes, generic custom reports, Swagger discovery |
 | `Queue` | Status, backends, job listing, batch submission and deletion |
@@ -150,7 +168,7 @@ rows, err := client.Reports.Run[SiteCount](ctx,
 
 Use `errors.AsType[*netdisco.HTTPError](err)` to inspect HTTP status and `errors.Is` for context cancellation, transport causes or `ErrResponseTooLarge`. Treat wrapped errors and server messages as sensitive. A single call shares one deadline, at most one tenant bootstrap and one credential refresh. Only an actual 401 rejection can trigger another business attempt, up to three attempts total.
 
-Use `netdisco.IsNotFound(err)` for a complete 404 on a business GET. Inspect `errors.AsType[*netdisco.RequestError](err)` for the failing phase. A missing login endpoint or incomplete error body cannot prove absence of the requested object.
+Use `netdisco.IsNotFound(err)` for a complete 404 on a business GET. On composite port reads, only the port GET can establish port absence. Inspect `errors.AsType[*netdisco.ObservationError](err)` for the failed step and batch scope. Inspect `errors.AsType[*netdisco.RequestError](err)` for the failing phase. A missing login endpoint or incomplete error body cannot prove absence of the requested object.
 
 **Check `errors.Is(err, netdisco.ErrWriteUnconfirmed)` before retrying a write.** An interrupted request, 5xx or invalid acknowledgement can follow a remote change. Reconcile the queue, token or affected records first. The client does not poll or replay uncertain operations.
 

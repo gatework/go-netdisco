@@ -31,6 +31,7 @@ func transportClient(t *testing.T, rt roundTripFunc, opts ...netdisco.Option) *n
 func TestInvalidGrants(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, body string }{
+		{"different user", `{"api_key":"private","username":"another","permanent":true}`},
 		{"blank", `{"api_key":"  "}`},
 		{"line break", `{"api_key":"private\r\n"}`},
 		{"control", `{"api_key":"private\u0000suffix"}`},

@@ -39,9 +39,9 @@ func (s *Devices) Modules(ctx context.Context, ip netip.Addr) ([]DeviceModule, e
 
 // PortVLANs returns tagged and untagged port VLAN associations.
 func (s *Devices) PortVLANs(ctx context.Context, ip netip.Addr) ([]DevicePortVLAN, error) {
-	return deviceRows(ctx, s.owner(), ip, "port_vlans", func(r *DevicePortVLAN) bool {
-		return sameDevice(ip, r.IP) && validVLANID(r.VLAN) && strings.TrimSpace(r.Port) != ""
-	})
+	return checkedMemberships(deviceRows(ctx, s.owner(), ip, "port_vlans", func(r *DevicePortVLAN) bool {
+		return sameDevice(ip, r.IP)
+	}))
 }
 
 // WirelessPorts returns radio settings for a device's wireless ports.
@@ -112,7 +112,7 @@ func (s *Devices) Neighbors(ctx context.Context, ip netip.Addr, opts NeighborOpt
 	setString(query, "scope", string(opts.Scope))
 	setInt(query, "hops", opts.Hops)
 	setInt(query, "vlan", opts.VLAN)
-	result, err := get[NeighborMap](ctx, s.owner(), apiPath("object", "device", ip.String(), "neighbors"), query)
+	result, err := get[NeighborMap](ctx, s.owner(), devicePath(ip, "neighbors"), query)
 	if err == nil && result.CenterNode != nil && !sameDevice(ip, *result.CenterNode) {
 		return NeighborMap{}, ErrIdentityMismatch
 	}

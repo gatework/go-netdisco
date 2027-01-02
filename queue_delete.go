@@ -54,7 +54,7 @@ func (s *Devices) DeleteJobs(ctx context.Context, ip netip.Addr, opts DeviceJobD
 	if err := validateDevice(ip); err != nil {
 		return 0, err
 	}
-	return deleteSelected(ctx, s.owner(), apiPath("object", "device", ip.String(), "jobs"), JobDeleteOptions{
+	return deleteSelected(ctx, s.owner(), devicePath(ip, "jobs"), JobDeleteOptions{
 		Port: opts.Port, Action: opts.Action, Status: opts.Status, Username: opts.Username,
 		UserIP: opts.UserIP, Backend: opts.Backend, AllowBroaderSkiplist: opts.AllowBroaderSkiplist,
 	})
@@ -66,7 +66,7 @@ func (s *Devices) ClearJobs(ctx context.Context, ip netip.Addr) (int64, error) {
 	if err := validateDevice(ip); err != nil {
 		return 0, err
 	}
-	return deleteJobs(ctx, s.owner(), apiPath("object", "device", ip.String(), "jobs"), nil)
+	return deleteJobs(ctx, s.owner(), devicePath(ip, "jobs"), nil)
 }
 
 func deleteSelected(ctx context.Context, c *Client, path string, opts JobDeleteOptions) (int64, error) {

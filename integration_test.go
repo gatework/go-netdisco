@@ -155,6 +155,22 @@ func TestIntegration(t *testing.T) {
 			t.Fatalf("missing fixture neighbor link: %+v", neighbors)
 		}
 		integrationResult(t, "port", bindIntegration(p.Get, ref), access)
+		mapped := netip.MustParseAddr("::ffff:" + ip)
+		alias, err := d.Get(ctx, mapped)
+		integrationOK(t, err)
+		if alias.IP != ip {
+			t.Fatal("mapped address resolved to a different device")
+		}
+		state, err := p.State(ctx, ref)
+		integrationOK(t, err)
+		if state.Address != addr || state.Port != port || !isValue(state.IfIndex, 101) ||
+			!isValue(state.Admin, "up") || !isValue(state.Oper, "up") || !isValue(state.PVID, 100) || !isValue(state.Uplink, false) {
+			t.Fatal("incomplete state projection")
+		}
+		// The fixture seeds timestamps using gmtime.
+		if _, ok, err := netdisco.ParseObservationTime(state.LastDiscover, time.UTC); err != nil || !ok {
+			t.Fatalf("missing or invalid discovery timestamp: %v", err)
+		}
 		observed, err := p.Observe(ctx, ref)
 		integrationOK(t, err)
 		if !access(observed.Port) || observed.Device.IP != ip || observed.Properties == nil || observed.AggregateMaster == nil || observed.AggregateMaster.Port != "Port-channel1" || !slices.ContainsFunc(observed.VLANs, membership) || len(observed.Nodes) != 2 || !slices.ContainsFunc(observed.Nodes, func(n netdisco.Node) bool { return n.Activity() == netdisco.ActivityCurrent && len(n.IPs) > 0 }) {
@@ -305,6 +321,12 @@ func TestIntegration(t *testing.T) {
 			return s.Switch == ip && s.Port == port && s.Activity() == netdisco.ActivityHistorical
 		}) {
 			t.Fatalf("missing archived location: %+v", historical)
+		}
+		groups, err := netdisco.GroupNodeEvidence(bindings, slices.Concat(sightings, historical))
+		integrationOK(t, err)
+		if len(groups) != 2 || groups[0].MAC != bindings[0].MAC || len(groups[0].Bindings) != 1 || len(groups[0].Sightings) != len(sightings) ||
+			len(groups[1].Bindings) != 0 || len(groups[1].Sightings) != len(historical) {
+			t.Fatal("lost or mixed MAC evidence")
 		}
 		mac, err := reader.Nodes.Search(ctx, netdisco.NodeSearchOptions{Q: "02:00:00:00:00:01"})
 		integrationOK(t, err)

@@ -122,17 +122,17 @@ func (r *Reports) VLANMultipleNames(ctx context.Context) ([]VLANMultipleNamesRow
 // DeviceVLANCount counts known VLANs per device.
 func (r *Reports) DeviceVLANCount(ctx context.Context) ([]DeviceVLANCountRow, error) {
 	type wire struct {
-		IP    string `json:"ip"`
-		VLANs *int64 `json:"vlans"`
+		IP    string    `json:"ip"`
+		VLANs vlanCount `json:"vlans"`
 	}
 	return r.project(ctx, reportDeviceVLANCount, nil, func(v wire) (DeviceVLANCountRow, error) {
 		if !validDeviceIP(v.IP) {
 			return DeviceVLANCountRow{}, ErrIdentityMismatch
 		}
-		if !reportCounts(v.VLANs) {
+		if v.VLANs == 0 {
 			return DeviceVLANCountRow{}, invalidResponse("missing or negative VLAN count")
 		}
-		return DeviceVLANCountRow{IP: v.IP, VLANs: *v.VLANs}, nil
+		return DeviceVLANCountRow{IP: v.IP, VLANs: v.VLANs.value()}, nil
 	})
 }
 
@@ -146,17 +146,17 @@ func (r *Reports) PortsWithMostVLANs(ctx context.Context, threshold *int) ([]Por
 	setInt(q, "threshold", threshold)
 	type wire struct {
 		PortVLANCountRow
-		VLANs *int64 `json:"vlans"`
+		VLANs vlanCount `json:"vlans"`
 	}
 	return r.project(ctx, reportPortsWithMostVLANs, q, func(v wire) (PortVLANCountRow, error) {
 		if !reportPort(v.IP, v.Port) {
 			return PortVLANCountRow{}, ErrIdentityMismatch
 		}
-		if !reportCounts(v.VLANs) {
+		if v.VLANs == 0 {
 			return PortVLANCountRow{}, invalidResponse("missing or negative report measurement")
 		}
 		out := v.PortVLANCountRow
-		out.VLANs = *v.VLANs
+		out.VLANs = v.VLANs.value()
 		return out, nil
 	})
 }

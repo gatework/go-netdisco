@@ -146,8 +146,14 @@ func (r *Reports) PortUtilization(ctx context.Context, opts *PortUtilizationOpti
 		if !reportCounts(v.PortCount, v.PortsInUse, v.PortsShutdown, v.PortsFree) {
 			return PortUtilizationRow{}, invalidResponse("missing or negative report measurement")
 		}
-		if max(*v.PortsInUse, *v.PortsShutdown, *v.PortsFree) > *v.PortCount {
-			return PortUtilizationRow{}, invalidResponse("port count exceeds device total")
+		// The groups are disjoint. A recently down port may be in none
+		// of them. Subtract each count to avoid overflowing an int64 sum.
+		remaining := *v.PortCount
+		for _, count := range [...]int64{*v.PortsInUse, *v.PortsShutdown, *v.PortsFree} {
+			if count > remaining {
+				return PortUtilizationRow{}, invalidResponse("port counts exceed device total")
+			}
+			remaining -= count
 		}
 		out := v.PortUtilizationRow
 		out.PortCount = *v.PortCount
@@ -159,11 +165,11 @@ func (r *Reports) PortUtilization(ctx context.Context, opts *PortUtilizationOpti
 }
 
 // PortsWithMultipleNodes lists non-wireless ports with multiple active nodes.
-// A nil vlan leaves VLAN membership unrestricted.
+// A nil vlan leaves VLAN membership unrestricted. The server ignores VLAN zero.
 func (r *Reports) PortsWithMultipleNodes(ctx context.Context, vlan *int) ([]PortMultipleNodesRow, error) {
 	q := url.Values{}
-	if vlan != nil && !validVLAN(*vlan) {
-		return nil, invalidArgument("VLAN must be in 0..4095")
+	if vlan != nil && (*vlan == 0 || !validVLAN(*vlan)) {
+		return nil, invalidArgument("VLAN filter must be in 1..4095")
 	}
 	setInt(q, "vlan", vlan)
 	type wire struct {

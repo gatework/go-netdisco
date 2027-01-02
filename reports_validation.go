@@ -55,3 +55,26 @@ func reportCounts(values ...*int64) bool {
 func reportTerm(value string) bool {
 	return strings.TrimSpace(value) != "" && value != "false"
 }
+
+// vlanCount stores n+1, reserving zero for absent or null. A nonnegative
+// int64 always has room for this offset in uint64. Keeping presence inline
+// avoids one heap allocation per row in large port and device reports.
+type vlanCount uint64
+
+func (c *vlanCount) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*c = 0
+		return nil
+	}
+	var n int64
+	if err := decodeInteger(data, &n); err != nil {
+		return err
+	}
+	if n < 0 {
+		return invalidResponse("negative VLAN count")
+	}
+	*c = vlanCount(n) + 1
+	return nil
+}
+
+func (c vlanCount) value() int64 { return int64(c - 1) }

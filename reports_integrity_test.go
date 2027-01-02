@@ -58,6 +58,8 @@ func TestReportMeasurements(t *testing.T) {
 	for _, row := range []string{
 		`{"ip":"192.0.2.1","port_count":1,"ports_in_use":1,"ports_shutdown":0}`,
 		`{"ip":"192.0.2.1","port_count":1,"ports_in_use":2,"ports_shutdown":0,"ports_free":0}`,
+		`{"ip":"192.0.2.1","port_count":1,"ports_in_use":1,"ports_shutdown":1,"ports_free":0}`,
+		`{"ip":"192.0.2.1","port_count":9223372036854775807,"ports_in_use":9223372036854775807,"ports_shutdown":0,"ports_free":1}`,
 	} {
 		rejectReport(t, row, func(r *netdisco.Reports, ctx context.Context) ([]netdisco.PortUtilizationRow, error) {
 			return r.PortUtilization(ctx, nil)
@@ -105,6 +107,16 @@ func TestReportFiltersBeforeRequest(t *testing.T) {
 			t.Errorf("age filter: %v", err)
 		}
 	}
+	if _, err := r.PortsWithMultipleNodes(ctx, new(0)); !errors.Is(err, netdisco.ErrInvalidArgument) {
+		t.Errorf("zero VLAN filter: %v", err)
+	}
+	for _, filter := range []netdisco.DiscoveredNodesOptions{
+		{RemoteID: "0"}, {RemoteTypes: []string{"0"}}, {RemoteTypes: []string{"AP:%", "0"}},
+	} {
+		if _, err := r.DiscoveredNodes(ctx, &filter); !errors.Is(err, netdisco.ErrInvalidArgument) {
+			t.Errorf("zero neighbor filter: %v", err)
+		}
+	}
 	for _, term := range []string{"false", " "} {
 		_, a := r.RecentlyAddedDevices(ctx, term)
 		_, b := r.UnusedVLANs(ctx, &netdisco.UnusedVLANsOptions{Since: term})
@@ -140,5 +152,27 @@ func TestReportVLANMembersAndSubnetSize(t *testing.T) {
 	rows, err := client(`{"subnet":"2001:db8::/64","subnet_size":"1.84467440737096e+19","active":7,"percent":"0.00"}`).Reports.SubnetUtilization(ctx, nil)
 	if err != nil || len(rows) != 1 || rows[0].SubnetSize != 1.84467440737096e19 || rows[0].Active != 7 {
 		t.Fatalf("IPv6: %v %v", rows, err)
+	}
+}
+
+func TestReportVLANCountBounds(t *testing.T) {
+	t.Parallel()
+	const start = `{"ip":"192.0.2.1","port":"p","vlans":`
+	for _, value := range []string{"null", "-1", "1.5", "9223372036854775808"} {
+		rejectReport(t, start+value+"}", (*netdisco.Reports).DeviceVLANCount)
+		rejectReport(t, start+value+"}", func(r *netdisco.Reports, ctx context.Context) ([]netdisco.PortVLANCountRow, error) {
+			return r.PortsWithMostVLANs(ctx, nil)
+		})
+	}
+	c := transportClient(t, func(*http.Request) (*http.Response, error) {
+		return fixtureResponse(200, "["+start+`0},`+start+`"9223372036854775807"}]`), nil
+	})
+	rows, err := c.Reports.DeviceVLANCount(t.Context())
+	if err != nil || len(rows) != 2 || rows[0].VLANs != 0 || rows[1].VLANs != 1<<63-1 {
+		t.Fatalf("device counts: %v %v", rows, err)
+	}
+	ports, err := c.Reports.PortsWithMostVLANs(t.Context(), new(0))
+	if err != nil || len(ports) != 2 || ports[0].VLANs != 0 || ports[1].VLANs != 1<<63-1 {
+		t.Fatalf("port counts: %v %v", ports, err)
 	}
 }

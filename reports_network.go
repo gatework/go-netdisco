@@ -253,12 +253,13 @@ type DiscoveredNodesOptions struct {
 func (r *Reports) DiscoveredNodes(ctx context.Context, opts *DiscoveredNodesOptions) ([]DiscoveredNodeRow, error) {
 	q := url.Values{}
 	if opts != nil {
-		if opts.RemoteID != "" && !reportTerm(opts.RemoteID) {
+		// The neighbor plugin also discards "0", including in repeated types.
+		if opts.RemoteID == "0" || opts.RemoteID != "" && !reportTerm(opts.RemoteID) {
 			return nil, invalidArgument("invalid remote ID")
 		}
 		setString(q, "remote_id", opts.RemoteID)
 		for _, value := range opts.RemoteTypes {
-			if strings.TrimSpace(value) == "" || (len(opts.RemoteTypes) == 1 && value == "false") {
+			if value == "0" || strings.TrimSpace(value) == "" || (len(opts.RemoteTypes) == 1 && value == "false") {
 				return nil, invalidArgument("invalid remote type")
 			}
 			q.Add("remote_type", value)

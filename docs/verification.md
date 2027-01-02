@@ -1,5 +1,12 @@
 # Verification records
 
+## 2027-01-02 · SDK v0.8.0 candidate
+
+- Compared the public API with v0.7.0 via `apidiff`. Only additions were reported. Review [migration notes](migration.md) for keyed literals and stricter response checks.
+- With `GOWORK=off` on macOS arm64, Go 1.27.5 passed `make check workflows` and integration-tagged vet and lint. Go 1.27.0 passed the unit suite. Short fuzz runs covered all seven targets.
+- The Netdisco 2.117002 fixture covered all 79 default operations, including a VLAN-filtered map and endpoint evidence on an aggregate member. Unit tests cover clock, archive, visibility and identity edge cases.
+- Temporary net-mcp v0.32.0 and Motor v0.7.0 copies exercised consumer behavior, including net-mcp's current-only searches and Motor's netops packages with PostgreSQL and Redis. These runs used disposable data and did not poll production equipment.
+
 ## 2027-01-01 · SDK v0.7.0 candidate
 
 - Compared the exported surface with v0.6.0 using `apidiff`. All declarations are additive. The [migration guide](migration.md) covers behavior changes that compilation cannot detect.

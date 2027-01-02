@@ -148,11 +148,16 @@ func TestIntegration(t *testing.T) {
 		})
 		neighbors, err := d.Neighbors(ctx, addr, netdisco.NeighborOptions{})
 		integrationOK(t, err)
-		if !isValue(neighbors.CenterNode, ip) || len(neighbors.Data.Nodes) != 2 ||
-			!slices.ContainsFunc(neighbors.Data.Links, func(link netdisco.NeighborMapLink) bool {
-				return (link.FromID == ip && link.ToID == "192.0.2.11") || (link.ToID == ip && link.FromID == "192.0.2.11")
-			}) {
+		fixtureLink := func(link netdisco.NeighborMapLink) bool {
+			return (link.FromID == ip && link.ToID == "192.0.2.11") || (link.ToID == ip && link.FromID == "192.0.2.11")
+		}
+		if !isValue(neighbors.CenterNode, ip) || len(neighbors.Data.Nodes) != 2 || !slices.ContainsFunc(neighbors.Data.Links, fixtureLink) {
 			t.Fatalf("missing fixture neighbor link: %+v", neighbors)
+		}
+		filtered, err := d.Neighbors(ctx, addr, netdisco.NeighborOptions{VLAN: new(300)})
+		integrationOK(t, err)
+		if len(filtered.Data.Nodes) != 1 || filtered.Data.Nodes[0].ID != ip || !slices.ContainsFunc(filtered.Data.Links, fixtureLink) {
+			t.Fatal("VLAN filter must retain the link to the device outside VLAN 300")
 		}
 		integrationResult(t, "port", bindIntegration(p.Get, ref), access)
 		mapped := netip.MustParseAddr("::ffff:" + ip)
@@ -163,9 +168,20 @@ func TestIntegration(t *testing.T) {
 		}
 		state, err := p.State(ctx, ref)
 		integrationOK(t, err)
-		if state.Address != addr || state.Port != port || !isValue(state.IfIndex, 101) ||
+		if state.Address != addr || state.Port != port || !isValue(state.IfIndex, 101) || !isValue(state.STP, "forwarding") ||
 			!isValue(state.Admin, "up") || !isValue(state.Oper, "up") || !isValue(state.PVID, 100) || !isValue(state.Uplink, false) {
 			t.Fatal("incomplete state projection")
+		}
+		blocked, err := p.State(ctx, mustPort(t, "192.0.2.11", "Gi1/0/1"))
+		integrationOK(t, err)
+		if link := blocked.AssessLink(); link.Oper != netdisco.LinkStatusUp || link.STP != netdisco.STPStateBlocking || blocked.IfIndex != nil {
+			t.Fatal("missing properties or blocking STP changed the operational status")
+		}
+		disabled, err := p.State(ctx, mustPort(t, "192.0.2.11", "Gi1/0/3"))
+		integrationOK(t, err)
+		if link := disabled.AssessLink(); link.Admin != netdisco.LinkStatusDown || link.Oper != netdisco.LinkStatusDown ||
+			link.ErrorDisable != netdisco.ErrorDisableReported || !isValue(disabled.ErrorDisableCause, "loopback") {
+			t.Fatal("error-disable cause or link state lost")
 		}
 		// The fixture seeds timestamps using gmtime.
 		if _, ok, err := netdisco.ParseObservationTime(state.LastDiscover, time.UTC); err != nil || !ok {
@@ -173,6 +189,11 @@ func TestIntegration(t *testing.T) {
 		}
 		observed, err := p.Observe(ctx, ref)
 		integrationOK(t, err)
+		projected, err := observed.State()
+		integrationOK(t, err)
+		if !reflect.DeepEqual(projected, state) {
+			t.Fatal("local observation differs from the scoped link state")
+		}
 		if !access(observed.Port) || observed.Device.IP != ip || observed.Properties == nil || observed.AggregateMaster == nil || observed.AggregateMaster.Port != "Port-channel1" || !slices.ContainsFunc(observed.VLANs, membership) || len(observed.Nodes) != 2 || !slices.ContainsFunc(observed.Nodes, func(n netdisco.Node) bool { return n.Activity() == netdisco.ActivityCurrent && len(n.IPs) > 0 }) {
 			t.Fatal("incomplete port observation")
 		}
@@ -327,6 +348,16 @@ func TestIntegration(t *testing.T) {
 		if len(groups) != 2 || groups[0].MAC != bindings[0].MAC || len(groups[0].Bindings) != 1 || len(groups[0].Sightings) != len(sightings) ||
 			len(groups[1].Bindings) != 0 || len(groups[1].Sightings) != len(historical) {
 			t.Fatal("lost or mixed MAC evidence")
+		}
+		location, err := netdisco.LocateEndpoint(netdisco.EndpointQuery{
+			IP: netip.MustParseAddr("198.51.100.1"), AsOf: time.Now(), Zone: time.UTC, MaxAge: time.Hour, Complete: true,
+		}, groups)
+		integrationOK(t, err)
+		if len(location.Candidates) != 1 || location.Status != netdisco.LocationInsufficient ||
+			!slices.Contains(location.Reasons, netdisco.ReasonIndirectOrUnknown) ||
+			location.Candidates[0].Bindings[0].Recency != netdisco.RecencyFresh ||
+			location.Candidates[0].Sightings[0].Recency != netdisco.RecencyFresh {
+			t.Fatalf("unexpected aggregate member location: %+v", location)
 		}
 		mac, err := reader.Nodes.Search(ctx, netdisco.NodeSearchOptions{Q: "02:00:00:00:00:01"})
 		integrationOK(t, err)

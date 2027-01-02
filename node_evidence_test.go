@@ -49,3 +49,27 @@ func TestGroupNodeEvidence(t *testing.T) {
 		t.Fatal("accepted invalid binding")
 	}
 }
+
+func TestGroupNodeEvidenceNestedMAC(t *testing.T) {
+	t.Parallel()
+	const mac = "020000000001"
+	sightings := []netdisco.NodeSighting{{
+		MAC: mac, Switch: "192.0.2.4", Port: "Gi1", VLAN: "10",
+		IPs:      []netdisco.NodeIP{{IP: "192.0.2.1", MAC: mac}},
+		Wireless: []netdisco.NodeWireless{{MAC: "0200.0000.0001"}},
+		NetBIOS:  &netdisco.NodeNetBIOS{MAC: mac},
+	}}
+	got, err := netdisco.GroupNodeEvidence(nil, sightings)
+	if err != nil || len(got) != 1 || got[0].MAC != "02:00:00:00:00:01" || got[0].Sightings[0].IPs[0].MAC != mac || sightings[0].MAC != mac {
+		t.Fatalf("mixed spellings changed: %+v %v", got, err)
+	}
+	for _, field := range []*string{&sightings[0].IPs[0].MAC, &sightings[0].Wireless[0].MAC, &sightings[0].NetBIOS.MAC} {
+		for _, value := range []string{"020000000002", "000000000000", "02:00:00:00:00:01:00:01", "zz0000000000"} {
+			*field = value
+			if got, err := netdisco.GroupNodeEvidence(nil, sightings); !errors.Is(err, netdisco.ErrInvalidArgument) || got != nil {
+				t.Fatalf("accepted foreign nested address %q", value)
+			}
+		}
+		*field = mac
+	}
+}

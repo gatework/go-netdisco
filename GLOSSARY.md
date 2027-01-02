@@ -5,6 +5,8 @@
 | Device | An inventory record identified by its canonical IP. Interface addresses are Device IP records. |
 | Port | A physical or logical interface identified by device IP and the server's port name. Port names may contain slashes. |
 | PortRef | Immutable combination of an unscoped device address and the original port name. Names are case-sensitive and unescaped. |
+| EndpointPosition | A MAC at a switch, exact port and numeric VLAN. A unique position refers only to the authorized evidence and time policy. |
+| LinkAssessment | Four independent classifications for admin, operational, spanning tree and error-disable evidence. |
 | PortState | Link fields, optional ifIndex and device discovery timestamp from three scoped reads. |
 | NodeEvidence | Independent ordered bindings and sightings for a canonical MAC. Rows can span VRFs and times. |
 | Shared failure | A device-wide batch error that invalidates all observations for one device. |

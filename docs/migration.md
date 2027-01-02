@@ -1,5 +1,11 @@
 # Migrating go-netdisco
 
+## From v0.7.x to v0.8.0
+
+1. Use keyed `PortState` literals and allow the optional JSON fields `stp` and `error_disable_cause`. Both `Ports.State` and the new `PortObservation.State` return nil for a missing or zero ifIndex. Handle an out-of-range integer as `ErrInvalidResponse` at `ObservationStepProperties`. Keep the raw properties if the original integer is needed for diagnosis. See [link semantics](link.md).
+2. Check errors before publishing topology. Empty maps must include both arrays. Preserve links whose endpoints are filtered from the node list. Malformed IPs invalidate the result. Exact address and MAC lookups also reject invalid learning router IPs and negative MAC counts.
+3. Keep the existing network lookups to include archives. To reuse your own search options, call `BindingsForIP` or `SightingsForMAC` on a successful `NodeSearchResult`. Authorize each row before grouping. Only `LocateEndpoint` returns detached data throughout. Pass an explicit clock, positive freshness limit and completeness for the scope. Use `result.Unique` when present and inspect `result.Reasons` otherwise. [Example and status rules](observation.md#locate-an-endpoint) cover missing VRFs and partial lookups.
+
 ## From v0.6.x to v0.7.0
 
 Existing method signatures remain available. Migrate code that infers absence from an HTTP status or substitutes zero for missing data. Applications coming from v0.5.x also need the filter changes below.

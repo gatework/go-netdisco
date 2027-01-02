@@ -3,6 +3,7 @@ package netdisco
 import (
 	"context"
 	"net/netip"
+	"slices"
 )
 
 // BindingsByIP reads current and historical IP bindings with one node search.
@@ -17,10 +18,21 @@ func (s *Nodes) BindingsByIP(ctx context.Context, ip netip.Addr) ([]NodeIPSearch
 	if err != nil {
 		return nil, err
 	}
-	if result.Kind() == NodeSearchEmpty {
+	return result.BindingsForIP(ip)
+}
+
+// BindingsForIP checks an already returned address search without I/O.
+// Use it with Search to choose whether to include archived bindings. A
+// NetBIOS-only result cannot establish the requested IP's bindings.
+// The returned slice is new. Its nested data is borrowed read-only.
+func (r NodeSearchResult) BindingsForIP(ip netip.Addr) ([]NodeIPSearchResult, error) {
+	if err := validateDevice(ip); err != nil {
+		return nil, err
+	}
+	if r.Kind() == NodeSearchEmpty {
 		return []NodeIPSearchResult{}, nil
 	}
-	rows, ok := result.ByAddress()
+	rows, ok := r.ByAddress()
 	if !ok {
 		return nil, ErrIdentityMismatch
 	}
@@ -32,6 +44,9 @@ func (s *Nodes) BindingsByIP(ctx context.Context, ip netip.Addr) ([]NodeIPSearch
 		}
 		if !sameDevice(ip, binding.IP) || searchMAC(binding.MAC) == "" {
 			return nil, ErrIdentityMismatch
+		}
+		if binding.RouterIP != nil && !validDeviceIP(*binding.RouterIP) {
+			return nil, invalidResponse("invalid learning router address")
 		}
 		bindings = append(bindings, *binding)
 	}
@@ -55,10 +70,27 @@ func (s *Nodes) SightingsByMAC(ctx context.Context, mac string) ([]NodeSighting,
 	if err != nil {
 		return nil, err
 	}
-	if result.Kind() == NodeSearchEmpty {
+	return result.sightingsForMAC(canonical)
+}
+
+// SightingsForMAC checks a previously returned MAC search without I/O.
+// A missing sightings list is an incomplete response. No row is promoted to
+// active solely because the caller requested non-archived data.
+// The returned slice is new. Its nested data is borrowed read-only.
+func (r NodeSearchResult) SightingsForMAC(mac string) ([]NodeSighting, error) {
+	canonical := searchMAC(mac)
+	if canonical == "" {
+		return nil, invalidArgument("expected a nonzero 48-bit MAC")
+	}
+	rows, err := r.sightingsForMAC(canonical)
+	return slices.Clone(rows), err
+}
+
+func (r NodeSearchResult) sightingsForMAC(canonical string) ([]NodeSighting, error) {
+	if r.Kind() == NodeSearchEmpty {
 		return []NodeSighting{}, nil
 	}
-	rows, ok := result.ByMAC()
+	rows, ok := r.ByMAC()
 	if !ok {
 		return nil, ErrIdentityMismatch
 	}
@@ -66,6 +98,9 @@ func (s *Nodes) SightingsByMAC(ctx context.Context, mac string) ([]NodeSighting,
 		return nil, invalidResponse("node search omitted sightings")
 	}
 	for i := range rows.Sightings {
+		if count := rows.Sightings[i].PortMACCount; count != nil && *count < 0 {
+			return nil, invalidResponse("invalid port MAC count")
+		}
 		if !validMACFor(rows.Sightings[i].MAC, canonical) {
 			return nil, ErrIdentityMismatch
 		}

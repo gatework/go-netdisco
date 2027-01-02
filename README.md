@@ -2,7 +2,7 @@
 
 A Go client for [Netdisco 2.117002](https://github.com/netdisco/netdisco/tree/29324b9b89be895d12cb2614143fc14c4b61ae88). Covers all **79 default HTTP operations**: inventory and relations, searches, reports, authentication, users, statistics and the job queue. Requires **Go 1.27+**, with no external runtime dependencies.
 
-**Upgrading to v0.7.0** changes [how port absence and report errors are handled](docs/migration.md). See the [operation matrix](docs/operations.md) for each route, input, result and role.
+**Upgrading to v0.8.0** changes [ifIndex and topology validation](docs/migration.md). See the [operation matrix](docs/operations.md) for each route, input, result and role.
 
 ## Port observations
 
@@ -22,7 +22,9 @@ if known {
 }
 ```
 
-For endpoint investigations, filter bindings and sightings by the caller's access before passing them to `GroupNodeEvidence`. Inspect each list separately for activity, VRF and timestamps.
+For endpoint investigations, filter bindings and sightings by the caller's access before passing them to `GroupNodeEvidence`. [LocateEndpoint](docs/observation.md#locate-an-endpoint) distinguishes conflicts, historical evidence and stale rows. Pass the caller's reference time, maximum age and lookup completeness.
+
+With an existing observation, call [`obs.State()` and `state.AssessLink()`](docs/link.md) to interpret link and spanning tree states locally. A port can report up while spanning tree blocks it.
 
 `Ports.Observe(ctx, ref)` combines the device, port, properties, aggregate master, neighbor, VLAN membership and active-only sightings with IP bindings. A missing optional relation yields nil. A failed read or identity conflict rejects the observation. The component reads share a deadline and can reflect different collection times.
 
@@ -44,7 +46,7 @@ See the [migration notes](docs/migration.md) for stricter inventory and queue ch
 ## Usage
 
 ```sh
-go get github.com/gatework/go-netdisco@v0.7.0
+go get github.com/gatework/go-netdisco@v0.8.0
 ```
 
 ```go
